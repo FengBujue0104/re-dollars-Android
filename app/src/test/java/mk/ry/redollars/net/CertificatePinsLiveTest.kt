@@ -1,5 +1,6 @@
 package mk.ry.redollars.net
 
+import mk.ry.redollars.di.AppModule
 import okhttp3.CertificatePinner
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -9,17 +10,21 @@ import okhttp3.WebSocketListener
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLPeerUnverifiedException
 
+/**
+ * Live TLS handshake checks against the real hosts (needs network egress).
+ * Set env LIVE_CERT_TESTS=false to skip them on an offline machine.
+ */
 class CertificatePinsLiveTest {
-    private val currentRyPins = listOf(
-        "sha256//V45t/4JCO3Mf5A78GtIGCNx92UiH5y1cBBuTCo0dxE=",
-        "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=",
-    )
+    private val hosts = listOf("rd.ry.mk", "up.ry.mk", "auth.ry.mk", "bgm.tv", "lain.bgm.tv")
+
+    private fun liveEnabled(): Boolean = System.getenv("LIVE_CERT_TESTS") != "false"
 
     private fun client(hosts: List<String>, pins: List<String>): OkHttpClient {
         val builder = CertificatePinner.Builder()
@@ -27,49 +32,97 @@ class CertificatePinsLiveTest {
         return OkHttpClient.Builder().certificatePinner(builder.build()).build()
     }
 
-    @Test
-    fun currentPinsConnectAndOldPinsFail() {
-        val hosts = listOf("rd.ry.mk", "auth.ry.mk", "up.ry.mk")
-        val current = client(hosts, currentRyPins)
-        hosts.forEach { host ->
-            current.newCall(Request.Builder().url("https://$host/").build()).execute().use { response ->
-                println("CURRENT $host HTTPS ${response.code}")
-                assertTrue(response.code in 100..599)
-            }
-        }
+    private fun get(client: OkHttpClient, host: String): Int =
+        client.newCall(Request.Builder().url("https://$host/").build()).execute().use { it.code }
 
-        val obsoletePins = mapOf(
-            "rd.ry.mk" to listOf(
-                "sha256/Nna/qm7tawbg1k2+WPynsaxzTVl+fpU2LLouasFdqP8=",
-                "sha256/nWN7PSep5XDQdge5zK24CnCRXHr3KvzhKEGxsdqCX9E=",
-            ),
-            "up.ry.mk" to listOf(
-                "sha256/Nna/qm7tawbg1k2+WPynsaxzTVl+fpU2LLouasFdqP8=",
-                "sha256/nWN7PSep5XDQdge5zK24CnCRXHr3KvzhKEGxsdqCX9E=",
-            ),
-            "auth.ry.mk" to listOf(
-                "sha256/lOsdd9qcRNoS+JkYZYpo5QwEoW4smzwhvpAPYORVkDk=",
-                "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=",
-            ),
+    /** OkHttp may retry another route/TLS spec after a pin failure and surface that later
+     *  error instead; the original pinning failure is then attached as a suppressed exception. */
+    private fun pinningFailure(t: Throwable): SSLPeerUnverifiedException? {
+        val seen = mutableSetOf<Throwable>()
+        val queue = ArrayDeque(listOf(t))
+        while (queue.isNotEmpty()) {
+            val e = queue.removeFirst()
+            if (!seen.add(e)) continue
+            if (e is SSLPeerUnverifiedException && e.message.orEmpty().contains("Certificate pinning failure")) return e
+            e.cause?.let(queue::add)
+            queue.addAll(e.suppressed)
+        }
+        return null
+    }
+
+    private fun assertPinFailure(client: OkHttpClient, host: String, label: String) {
+        val thrown = try {
+            val code = get(client, host)
+            fail("$label pins unexpectedly accepted $host with HTTP $code")
+            return
+        } catch (e: java.io.IOException) {
+            e
+        }
+        val pinFailure = pinningFailure(thrown)
+        if (pinFailure == null) {
+            thrown.printStackTrace()
+            fail("$label $host failed, but not with a pinning failure: $thrown")
+        }
+        println("$label $host FAIL ${pinFailure!!.message?.lineSequence()?.first()} (surfaced as ${thrown.javaClass.simpleName})")
+    }
+
+    /** The exact production client from AppModule connects to every pinned host. */
+    @Test
+    fun productionPinsConnect() {
+        assumeTrue(liveEnabled())
+        val prod = AppModule.provideOkHttp()
+        hosts.forEach { host ->
+            val code = get(prod, host)
+            println("PROD $host HTTPS $code")
+            assertTrue(code in 100..599)
+        }
+    }
+
+    /** v1.4.1 shipped YE1+YE2 only for *.ry.mk: up.ry.mk (now GTS WE1) must reject it. */
+    @Test
+    fun v141PinsFailOnUpRyMk() {
+        assumeTrue(liveEnabled())
+        val v141 = listOf(
+            "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=",
+            "sha256/s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=",
         )
-        obsoletePins.forEach { (host, pins) ->
-            try {
-                client(listOf(host), pins)
-                    .newCall(Request.Builder().url("https://$host/").build())
-                    .execute()
-                    .use { fail("obsolete pins unexpectedly accepted $host with HTTP ${it.code}") }
-            } catch (expected: SSLPeerUnverifiedException) {
-                assertTrue(expected.message.orEmpty().contains("Certificate pinning failure"))
-                println("OBSOLETE $host FAIL ${expected.message?.lineSequence()?.first()}")
-            }
+        assertPinFailure(client(listOf("up.ry.mk"), v141), "up.ry.mk", "V1.4.1")
+    }
+
+    /** Each new GTS pin alone is enough for up.ry.mk (intermediate and root backup both work). */
+    @Test
+    fun gtsPinsEachConnectUpRyMk() {
+        assumeTrue(liveEnabled())
+        listOf(
+            "WE1" to "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=",
+            "GTS-R4" to "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=",
+        ).forEach { (label, pin) ->
+            val code = get(client(listOf("up.ry.mk"), listOf(pin)), "up.ry.mk")
+            println("$label-ONLY up.ry.mk HTTPS $code")
+            assertTrue(code in 100..599)
+        }
+    }
+
+    /** Obsolete leaf pins (pre-v1.4.1 *.ry.mk leaves) are rejected by every ry.mk host. */
+    @Test
+    fun obsoleteLeafPinsFail() {
+        assumeTrue(liveEnabled())
+        val obsolete = listOf(
+            "sha256/Nna/qm7tawbg1k2+WPynsaxzTVl+fpU2LLouasFdqP8=",
+            "sha256/nWN7PSep5XDQdge5zK24CnCRXHr3KvzhKEGxsdqCX9E=",
+            "sha256/lOsdd9qcRNoS+JkYZYpo5QwEoW4smzwhvpAPYORVkDk=",
+        )
+        listOf("rd.ry.mk", "up.ry.mk", "auth.ry.mk").forEach { host ->
+            assertPinFailure(client(listOf(host), obsolete), host, "OBSOLETE")
         }
     }
 
     @Test
-    fun websocketOpensWithCurrentPins() {
+    fun websocketOpensWithProductionPins() {
+        assumeTrue(liveEnabled())
         val opened = CountDownLatch(1)
         val failure = AtomicReference<Throwable?>()
-        val ws = client(listOf("rd.ry.mk"), currentRyPins).newWebSocket(
+        val ws = AppModule.provideOkHttp().newWebSocket(
             Request.Builder().url("wss://rd.ry.mk/ws").build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {

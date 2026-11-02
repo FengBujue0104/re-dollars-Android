@@ -197,6 +197,14 @@ def main() -> int:
             file=out,
         )
 
+        # A leaf-only match is fragile for hosts we do not operate (leaves rotate every
+        # ~60-90 days without notice): flag it so a backup intermediate/root gets added.
+        leaf_only = live_ok and all(m == chain[0] for m in matches)
+        if leaf_only:
+            msg = f"{host}: only the leaf matches — add the live intermediate/root pin as a backup"
+            warnings.append(msg)
+            print(f"  WARN  {msg}", file=sys.stderr)
+
         leaf_subj, leaf_pin, leaf_na = chain[0]
         expiry_warn = False
         days_left: int | None = None
@@ -234,6 +242,8 @@ def main() -> int:
                 "nsc_superset": nsc_ok,
                 "matched_label": label,
                 "matched_pin": pin if live_ok else None,
+                "matched_count": len(matches),
+                "leaf_only_match": leaf_only,
                 "app_pins": sorted(app),
                 "nsc_pins": sorted(nsc),
                 "live_pins": [p for _, p, _ in chain],

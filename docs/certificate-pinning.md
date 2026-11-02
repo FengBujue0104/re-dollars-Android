@@ -7,11 +7,12 @@ This app pins TLS certificates with **OkHttp `CertificatePinner`** (`AppModule.k
 ## Strategy (third-party client)
 
 We do **not** operate `rd.ry.mk`, `up.ry.mk`, or `auth.ry.mk`, and we get **no advance notice** of
-Let’s Encrypt leaf rotations. Therefore:
+leaf rotations **or CA switches** (in 2026-11 `up.ry.mk` moved from Let’s Encrypt YE1/YE2 to
+Google Trust Services WE1 without warning). Therefore:
 
 | Hosts | What we pin | Why |
 | --- | --- | --- |
-| `rd.ry.mk`, `up.ry.mk`, `auth.ry.mk` | **YE1 + YE2 intermediates only** | Survives routine leaf rotation; LE randomly picks YE1 or YE2 |
+| `rd.ry.mk`, `up.ry.mk`, `auth.ry.mk` | **LE YE1 + YE2, GTS WE1 intermediates + GTS Root R4** (no leaf) | Survives leaf rotation; LE randomly picks YE1/YE2; the GTS pins cover a (Cloudflare-style) switch to Google Trust Services, R4 covers a future GTS ECDSA intermediate |
 | `bgm.tv`, `lain.bgm.tv` | Current leaf + YE1 + YE2 | Leaf still matches today; intermediates cover LE intermediate choice |
 
 **Never** pin Let’s Encrypt **leaf** SPKIs as the required match for hosts you do not control.
@@ -22,6 +23,11 @@ Official intermediates (verify pins from these PEMs before changing code):
 
 - [YE1](https://letsencrypt.org/certs/gen-y/int-ye1.pem)
 - [YE2](https://letsencrypt.org/certs/gen-y/int-ye2.pem)
+- [GTS WE1](https://i.pki.goog/we1.crt) — `kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=` (notAfter 2029-02-20)
+- [GTS Root R4](https://i.pki.goog/r4.crt) — `mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=` (self-signed and
+  GlobalSign cross-signed R4 share the key, so one SPKI pin covers both chains)
+
+Compute a pin: `openssl x509 -in cert.pem -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | base64`
 
 ## When to dual-pin
 

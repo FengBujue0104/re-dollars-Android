@@ -3,6 +3,17 @@
 v0.0 — v0.3.18 为旧版本号方案下的历史发布说明（保留备查）。
 自 v1.2 起改用上游版本号方案（versionName 1.2 / versionCode 3），发布由 GitHub Actions 自动完成。
 
+## v1.4.2 — 修复 up.ry.mk 证书固定（上游换用 Google Trust Services）  (2026-11-01)
+
+- `up.ry.mk` 的中间证书由 Let's Encrypt YE1/YE2 换成了 Google Trust Services **WE1**（上级 GTS Root R4），v1.4.1 上传会因证书固定失败。
+- `rd.ry.mk` / `up.ry.mk` / `auth.ry.mk`：在 YE1 + YE2 之外新增 **GTS WE1**（`kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=`）和 **GTS Root R4**（`mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=`）备用固定；仍不固定叶证书。
+- NSC 共享 pin-set 同步加入上述两个 pin。
+- `tools/verify-certificate-pins.py`：只有叶证书匹配时给出警告。
+- `CertificatePinsLiveTest` 改为使用正式 pin 集，并验证 v1.4.1 旧 pin 对 up.ry.mk 必然失败。
+- versionCode **7** / versionName **1.4.2**。
+
+---
+
 ## v1.4.1 — 中间证书固定（抗叶证书轮换）  (2026-09-22)
 
 - `rd.ry.mk` / `up.ry.mk` / `auth.ry.mk`：改为只固定 Let's Encrypt **YE1 + YE2** 中间证书，去掉叶证书固定（第三方客户端无法预知叶证书轮换）。

@@ -32,7 +32,8 @@ object AppModule {
     /**
      * Certificate pinning strategy (third-party client — we do not control *.ry.mk / auth.ry.mk):
      *
-     * - Prefer long-lived Let's Encrypt **intermediates** (YE1 / YE2). OkHttp accepts a
+     * - Prefer long-lived CA **intermediates** (Let's Encrypt YE1 / YE2, Google Trust Services
+     *   WE1) with the issuing **root** as a backup (GTS Root R4). OkHttp accepts a
      *   connection if ANY cert in the presented chain matches a pin, so intermediate pins
      *   survive routine leaf rotations without an app update.
      * - Do **not** pin LE leaf SPKIs for hosts we do not operate; leaves rotate every ~60–90
@@ -53,14 +54,24 @@ object AppModule {
         // Pins must be string literals (tools/verify-certificate-pins.py parses .add(...)).
         // YE1: brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=
         // YE2: s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=  (letsencrypt.org/certs/gen-y/int-ye2.pem)
+        // GTS WE1: kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=  (i.pki.goog/we1.crt, notAfter 2029-02-20)
+        // GTS Root R4: mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=  (i.pki.goog/r4.crt; same key as the GlobalSign cross-signed R4)
         val pinner = CertificatePinner.Builder()
-            // Backend hosts we do not control: YE1 + YE2 intermediates only
+            // Backend hosts we do not control: LE YE1 + YE2, plus Google Trust Services
+            // WE1 + GTS Root R4 (up.ry.mk switched to GTS WE1 on 2026-11; rd/auth get the
+            // same backups so a future upstream CA switch does not brick the app).
             .add("rd.ry.mk", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")
             .add("rd.ry.mk", "sha256/s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=")
+            .add("rd.ry.mk", "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=")
+            .add("rd.ry.mk", "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=")
             .add("up.ry.mk", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")
             .add("up.ry.mk", "sha256/s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=")
+            .add("up.ry.mk", "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=")
+            .add("up.ry.mk", "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=")
             .add("auth.ry.mk", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")
             .add("auth.ry.mk", "sha256/s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=")
+            .add("auth.ry.mk", "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=")
+            .add("auth.ry.mk", "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=")
             // Bangumi: current leaf + YE1/YE2
             .add("bgm.tv", "sha256/eTHuRU78dJxZftsRBfCUU0cRPMW/iJKDCgMLoZkQerE=")
             .add("bgm.tv", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")
