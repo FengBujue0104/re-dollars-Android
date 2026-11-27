@@ -123,9 +123,13 @@ object AppModule {
                 }
             }
             encrypted
-        } catch (_: Exception) {
-            // Fallback to plain on devices where Keystore is broken
-            context.getSharedPreferences("redollars", Context.MODE_PRIVATE)
+        } catch (e: Exception) {
+            // Do not fall back to the plaintext "redollars" store. A broken
+            // Keystore must not leave dollars_auth_token readable on disk.
+            throw IllegalStateException(
+                "Encrypted preferences are required; refusing to store the auth token in plaintext",
+                e,
+            )
         }
     }
 
