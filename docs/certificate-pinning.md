@@ -6,14 +6,14 @@ This app pins TLS certificates with **OkHttp `CertificatePinner`** (`AppModule.k
 
 ## Strategy (third-party client)
 
-We do **not** operate `rd.ry.mk`, `up.ry.mk`, or `auth.ry.mk`, and we get **no advance notice** of
+We do **not** operate `rd.ry.mk`, `up.ry.mk`, `auth.ry.mk`, or `lsky.ry.mk`, and we get **no advance notice** of
 leaf rotations **or CA switches** (in 2026-11 `up.ry.mk` moved from Let’s Encrypt YE1/YE2 to
 Google Trust Services WE1 without warning). Therefore:
 
 | Hosts | What we pin | Why |
 | --- | --- | --- |
-| `rd.ry.mk`, `up.ry.mk`, `auth.ry.mk` | **LE YE1 + YE2, GTS WE1 intermediates + GTS Root R4** (no leaf) | Survives leaf rotation; LE randomly picks YE1/YE2; the GTS pins cover a (Cloudflare-style) switch to Google Trust Services, R4 covers a future GTS ECDSA intermediate |
-| `bgm.tv`, `lain.bgm.tv` | Current leaf + YE1 + YE2 | Leaf still matches today; intermediates cover LE intermediate choice |
+| `rd.ry.mk`, `up.ry.mk`, `auth.ry.mk`, `lsky.ry.mk` | **LE YE1 + YE2, GTS WE1 + GTS Root R4, ZeroSSL ECC DV SSL CA 2 + Sectigo E46** (no leaf) | Survives leaf rotation; LE randomly picks YE1/YE2; GTS pins cover a switch to Google Trust Services (up.ry.mk / lsky.ry.mk); ZeroSSL / Sectigo E46 cover rd.ry.mk's 2026-12-02 CA switch |
+| `bgm.tv`, `lain.bgm.tv` | Transitional leaf + YE1 + YE2 | The 1.4.x leaf pin no longer matches; YE2 still matches and covers LE intermediate choice |
 
 **Never** pin Let’s Encrypt **leaf** SPKIs as the required match for hosts you do not control.
 Leaves rotate every ~60–90 days. OkHttp accepts a connection if **any** certificate in the
@@ -26,6 +26,8 @@ Official intermediates (verify pins from these PEMs before changing code):
 - [GTS WE1](https://i.pki.goog/we1.crt) — `kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=` (notAfter 2029-02-20)
 - [GTS Root R4](https://i.pki.goog/r4.crt) — `mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=` (self-signed and
   GlobalSign cross-signed R4 share the key, so one SPKI pin covers both chains)
+- ZeroSSL ECC DV SSL CA 2 — `xwyjb5aN7tSRWj02XSZa2cKGLxXLdKHUBfLT/7twjhQ=` (notAfter 2035-09-23; issuer is Sectigo Public Server Authentication Root E46). Captured from the live `rd.ry.mk` chain on 2026-12-02.
+- Sectigo Public Server Authentication Root E46 — `sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=` (notAfter 2038-01-18; presented as a cross-sign under USERTrust ECC Certification Authority)
 
 Compute a pin: `openssl x509 -in cert.pem -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | base64`
 

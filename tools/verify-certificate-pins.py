@@ -29,7 +29,7 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 APP_MODULE = ROOT / "app/src/main/java/mk/ry/redollars/di/AppModule.kt"
 NETWORK_CONFIG = ROOT / "app/src/main/res/xml/network_security_config.xml"
-HOSTS = ("rd.ry.mk", "up.ry.mk", "auth.ry.mk", "bgm.tv", "lain.bgm.tv")
+HOSTS = ("rd.ry.mk", "up.ry.mk", "auth.ry.mk", "lsky.ry.mk", "bgm.tv", "lain.bgm.tv")
 EXPIRY_WARN_DAYS = 30
 
 

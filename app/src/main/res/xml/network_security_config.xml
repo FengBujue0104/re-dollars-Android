@@ -20,6 +20,7 @@
         <domain includeSubdomains="true">rd.ry.mk</domain>
         <domain includeSubdomains="true">up.ry.mk</domain>
         <domain includeSubdomains="true">auth.ry.mk</domain>
+        <domain includeSubdomains="true">lsky.ry.mk</domain>
         <domain includeSubdomains="true">bgm.tv</domain>
         <domain includeSubdomains="true">bangumi.tv</domain>
         <domain includeSubdomains="true">chii.in</domain>
@@ -33,7 +34,11 @@
             <pin digest="SHA-256">kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=</pin>
             <!-- GTS Root R4 (self-signed and GlobalSign cross-signed share this key) -->
             <pin digest="SHA-256">mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=</pin>
-            <!-- bgm.tv / lain.bgm.tv leaf (transitional; still matches) -->
+            <!-- ZeroSSL ECC DV SSL CA 2 (rd.ry.mk since 2026-12-02; notAfter 2035-09-23) -->
+            <pin digest="SHA-256">xwyjb5aN7tSRWj02XSZa2cKGLxXLdKHUBfLT/7twjhQ=</pin>
+            <!-- Sectigo Public Server Authentication Root E46 (ZeroSSL chain backup; notAfter 2038-01-18) -->
+            <pin digest="SHA-256">sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=</pin>
+            <!-- bgm.tv / lain.bgm.tv leaf (transitional; no longer the live leaf, YE2 still matches) -->
             <pin digest="SHA-256">eTHuRU78dJxZftsRBfCUU0cRPMW/iJKDCgMLoZkQerE=</pin>
         </pin-set>
     </domain-config>

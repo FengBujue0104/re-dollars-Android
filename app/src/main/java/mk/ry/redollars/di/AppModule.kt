@@ -9,6 +9,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,22 +57,41 @@ object AppModule {
         // YE2: s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=  (letsencrypt.org/certs/gen-y/int-ye2.pem)
         // GTS WE1: kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=  (i.pki.goog/we1.crt, notAfter 2029-02-20)
         // GTS Root R4: mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=  (i.pki.goog/r4.crt; same key as the GlobalSign cross-signed R4)
+        // ZeroSSL ECC DV SSL CA 2: xwyjb5aN7tSRWj02XSZa2cKGLxXLdKHUBfLT/7twjhQ=  (notAfter 2035-09-23)
+        // Sectigo Public Server Authentication Root E46: sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=  (notAfter 2038-01-18)
         val pinner = CertificatePinner.Builder()
             // Backend hosts we do not control: LE YE1 + YE2, plus Google Trust Services
-            // WE1 + GTS Root R4 (up.ry.mk switched to GTS WE1 on 2026-11; rd/auth get the
-            // same backups so a future upstream CA switch does not brick the app).
+            // WE1 + GTS Root R4, plus ZeroSSL ECC DV SSL CA 2 + Sectigo E46 (rd.ry.mk
+            // switched to ZeroSSL on 2026-12-02; the same backups are applied to all
+            // *.ry.mk hosts so a future CA switch does not brick the app).
+            // lsky.ry.mk serves uploaded listen-together audio.
             .add("rd.ry.mk", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")
             .add("rd.ry.mk", "sha256/s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=")
             .add("rd.ry.mk", "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=")
             .add("rd.ry.mk", "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=")
+            .add("rd.ry.mk", "sha256/xwyjb5aN7tSRWj02XSZa2cKGLxXLdKHUBfLT/7twjhQ=")
+            .add("rd.ry.mk", "sha256/sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=")
+
             .add("up.ry.mk", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")
             .add("up.ry.mk", "sha256/s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=")
             .add("up.ry.mk", "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=")
             .add("up.ry.mk", "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=")
+            .add("up.ry.mk", "sha256/xwyjb5aN7tSRWj02XSZa2cKGLxXLdKHUBfLT/7twjhQ=")
+            .add("up.ry.mk", "sha256/sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=")
+
             .add("auth.ry.mk", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")
             .add("auth.ry.mk", "sha256/s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=")
             .add("auth.ry.mk", "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=")
             .add("auth.ry.mk", "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=")
+            .add("auth.ry.mk", "sha256/xwyjb5aN7tSRWj02XSZa2cKGLxXLdKHUBfLT/7twjhQ=")
+            .add("auth.ry.mk", "sha256/sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=")
+
+            .add("lsky.ry.mk", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")
+            .add("lsky.ry.mk", "sha256/s/tdAOmUzd8syaTuqfgGvFcn6DzA5Cmb+Vby1ST+U3Y=")
+            .add("lsky.ry.mk", "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=")
+            .add("lsky.ry.mk", "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=")
+            .add("lsky.ry.mk", "sha256/xwyjb5aN7tSRWj02XSZa2cKGLxXLdKHUBfLT/7twjhQ=")
+            .add("lsky.ry.mk", "sha256/sLVjNUaFYfW7n6EtgBeEpjOlcnBdNPMrZDRF36iwBdE=")
             // Bangumi: current leaf + YE1/YE2
             .add("bgm.tv", "sha256/eTHuRU78dJxZftsRBfCUU0cRPMW/iJKDCgMLoZkQerE=")
             .add("bgm.tv", "sha256/brzvtCELCIZUo4sD/qPX0ccRtPsd3DY6RfmxpOU9oB4=")
@@ -140,5 +160,9 @@ object AppModule {
     @Singleton
     @ApplicationScope
     fun provideApplicationScope(): CoroutineScope =
-        CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        CoroutineScope(
+            SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, throwable ->
+                android.util.Log.e("Redollars", "Uncaught in ApplicationScope", throwable)
+            },
+        )
 }
