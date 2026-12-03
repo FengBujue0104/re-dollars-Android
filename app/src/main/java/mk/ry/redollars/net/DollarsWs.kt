@@ -36,6 +36,11 @@ sealed interface WsEvent {
     data class Notification(val item: NotificationItem) : WsEvent
     /** Online-state answers/pushes for subscribed uids (presence_result / _update). */
     data class Presence(val users: List<Pair<Long, Boolean>>) : WsEvent
+    data class ListenState(
+        val playback: ListenPlaybackDto,
+        val event: ListenStateEventDto? = null,
+    ) : WsEvent
+    data class ListenListeners(val listeners: ListenListenersDto) : WsEvent
     data class Log(val line: String) : WsEvent
 }
 
@@ -99,6 +104,36 @@ class DollarsWs(
         currentSocket?.send("""{"type":"presence_unsubscribe","uids":${uidsJson(uids)}}""")
     }
 
+    /** When true, this socket is in the shared listen-together room (`listen_join`). */
+    private var listenJoined = false
+
+    /**
+     * Join or leave the shared listen-together room. Re-sent automatically after
+     * reconnect so a dropped socket does not silently drop us from the listener list.
+     */
+    fun setListenJoined(joined: Boolean) {
+        if (listenJoined == joined) {
+            if (joined) currentSocket?.send("""{"type":"listen_join"}""")
+            return
+        }
+        listenJoined = joined
+        currentSocket?.send("""{"type":"${if (joined) "listen_join" else "listen_leave"}"}""")
+    }
+
+    /** Keep the socket open in the background while listen-together playback is active. */
+    private var keepAlive = false
+
+    fun setKeepAlive(keep: Boolean) {
+        if (keepAlive == keep) return
+        keepAlive = keep
+        if (!keep && !active) {
+            stopHeartbeat()
+            reconnectJob?.cancel(); reconnectJob = null
+            currentSocket?.close(1000, "background")
+            currentSocket = null
+        }
+    }
+
     private fun uidsJson(uids: Collection<Long>) =
         uids.joinToString(",", "[", "]") { "\"$it\"" }
 
@@ -110,11 +145,15 @@ class DollarsWs(
         currentSocket?.send("{\"type\":\"presence\",\"open\":$active}")
         if (active) {
             if (currentSocket == null && !intentionallyClosed) open() else startHeartbeat()
-        } else {
+        } else if (!keepAlive) {
             stopHeartbeat()
             reconnectJob?.cancel(); reconnectJob = null
             currentSocket?.close(1000, "background")
             currentSocket = null
+        } else {
+            // Stay connected so listen_state / listen_listeners keep arriving
+            // while audio plays in the background.
+            startHeartbeat()
         }
     }
 
@@ -205,11 +244,13 @@ class DollarsWs(
                 webSocket.send("""{"type":"join","user":$user}""")
             }
             webSocket.send("""{"type":"presence","open":$active}""")
-            if (active) startHeartbeat()
+            if (listenJoined) webSocket.send("""{"type":"listen_join"}""")
+            if (active || keepAlive) startHeartbeat()
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (webSocket !== currentSocket) return
+            try {
             val obj = runCatching { AppJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
 
             obj["ackId"]?.jsonPrimitive?.contentOrNull?.let { ackId ->
@@ -295,8 +336,24 @@ class DollarsWs(
                         ?.let { onEvent(WsEvent.Presence(listOf(it))) }
                 }
 
+                "listen_state" -> {
+                    val stateObj = (obj["state"] as? JsonObject)
+                        ?: (obj["payload"] as? JsonObject)
+                        ?: obj
+                    val playback = parseListenPlayback(stateObj) ?: return
+                    val event = parseListenStateEvent(obj["event"] as? JsonObject)
+                    onEvent(WsEvent.ListenState(playback, event))
+                }
+
+                "listen_listeners" ->
+                    onEvent(WsEvent.ListenListeners(parseListenListeners(obj)))
+
                 "pong" -> { lastPongAt = System.currentTimeMillis() }
                 else -> { /* unhandled frame types */ }
+            }
+            } catch (_: Exception) {
+                // A bad frame (including listen_state / listen_listeners) must
+                // not crash the OkHttp thread and take the process down.
             }
         }
 

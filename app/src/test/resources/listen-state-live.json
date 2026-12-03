@@ -1,0 +1,85 @@
+{
+  "status": true,
+  "state": {
+    "current": {
+      "id": 212,
+      "source": "netease",
+      "sourceId": "410181110",
+      "playUrl": "https://music.163.com/song/media/outer/url?id=410181110.mp3",
+      "title": "弹舌",
+      "artist": "MC赵小六",
+      "cover": "https://p2.music.126.net/sFzdxi9EMPV0q4IuWEy-og==/17792297160856759.jpg",
+      "durationMs": 58435,
+      "addedBy": {
+        "id": 1185302,
+        "nickname": "yarayara",
+        "avatar": "https://lain.bgm.tv/pic/user/l/001/18/53/1185302_4CXtW.jpg?r=1768030700&hd=1"
+      },
+      "status": "playing",
+      "createdAt": 1796213954177,
+      "startedAt": 1796224231510,
+      "streamUrl": "https://rd.ry.mk/listen-cache/netease-410181110-205b2ad8104b.mp3"
+    },
+    "startedAtMs": 1796224231510,
+    "serverNow": 1796224272095,
+    "queue": [
+      {
+        "id": 213,
+        "source": "netease",
+        "sourceId": "2025068890",
+        "playUrl": "https://music.163.com/song/media/outer/url?id=2025068890.mp3",
+        "title": "Duvet",
+        "artist": "Bôa",
+        "cover": "https://p2.music.126.net/U2yOmD0b2obHE0FBpBWEbQ==/109951168400421481.jpg",
+        "durationMs": 203600,
+        "addedBy": {
+          "id": 233345,
+          "nickname": "隔壁的王某某",
+          "avatar": "https://lain.bgm.tv/pic/user/l/000/23/33/233345_f3xQa.jpg?r=1779237302&hd=1"
+        },
+        "status": "queued",
+        "createdAt": 1796214189924,
+        "streamUrl": "https://rd.ry.mk/listen-cache/netease-2025068890-0983f9f84542.mp3"
+      },
+      {
+        "id": 215,
+        "source": "netease",
+        "sourceId": "1411548221",
+        "playUrl": "https://music.163.com/song/media/outer/url?id=1411548221.mp3",
+        "title": "奏(かなで)",
+        "artist": "Pastel＊Palettes",
+        "cover": "https://p1.music.126.net/VlURNJsp42lqqnTHdkHj5w==/109951164575543960.jpg",
+        "durationMs": 293933,
+        "addedBy": {
+          "id": 284154,
+          "nickname": "神戸小鳥",
+          "avatar": "https://lain.bgm.tv/pic/user/l/000/28/41/284154_2MoHR.jpg?r=1776406861&hd=1"
+        },
+        "status": "queued",
+        "createdAt": 1796214247095,
+        "streamUrl": "https://rd.ry.mk/listen-cache/netease-1411548221-5427c955adf1.mp3"
+      },
+      {
+        "id": 217,
+        "source": "youtube",
+        "sourceId": "yDVEuISEr1Q",
+        "playUrl": "https://www.youtube.com/watch?v=yDVEuISEr1Q",
+        "title": "KOKIA｢ありがとう…（KOKIA's Version）｣",
+        "artist": "KOKIA",
+        "cover": "https://i.ytimg.com/vi/yDVEuISEr1Q/mqdefault.jpg",
+        "durationMs": 253000,
+        "addedBy": {
+          "id": 890972,
+          "nickname": "s********m",
+          "avatar": "https://lain.bgm.tv/pic/user/l/000/89/09/890972_ywxNJ.jpg?r=1794748486&hd=1"
+        },
+        "status": "queued",
+        "createdAt": 1796214353744
+      }
+    ]
+  },
+  "listeners": {
+    "count": 17,
+    "users": []
+  }
+}

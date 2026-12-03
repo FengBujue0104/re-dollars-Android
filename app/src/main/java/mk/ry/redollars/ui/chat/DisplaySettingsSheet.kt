@@ -15,12 +15,17 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import mk.ry.redollars.data.BubuScale
 import mk.ry.redollars.data.DisplayPrefs
+import mk.ry.redollars.listen.ListenYoutubeAuth
+import mk.ry.redollars.ui.listen.YoutubeLoginButtons
 
 /** Interface display settings (opened from the top-bar overflow menu). Each toggle maps
  *  to one [DisplayPrefs] field and takes effect on the message list immediately. */
@@ -79,7 +84,43 @@ fun DisplaySettingsSheet(
                 selected = prefs.bubuScale,
                 onSelect = { v -> onChange { it.copy(bubuScale = v) } },
             )
+            SwitchRow(
+                title = "油管视频播放",
+                caption = "打开后，一起听里的 YouTube 曲目会用官方播放器在可见画面中同步播放（画面不小于 200×200 像素）。关闭时只显示进度，仍可打开 YouTube 链接。默认关闭。",
+                checked = prefs.youtubeVideoPlayback,
+                onChecked = { v -> onChange { it.copy(youtubeVideoPlayback = v) } },
+            )
+            YoutubeLoginRow()
+            SwitchRow(
+                title = "显示一起听顶栏",
+                caption = "关闭后隐藏聊天标题栏下方的一起听迷你条。可在本页重新打开。隐藏时网易云/上传可继续后台收听；若正在用官方播放器播 YouTube，会同时停止并卸载播放器（不能藏着画面只出声）。默认显示。",
+                checked = prefs.showListenMiniBar,
+                onChecked = { v -> onChange { it.copy(showListenMiniBar = v) } },
+            )
         }
+    }
+}
+
+/** Experimental: sign in to YouTube so the player can get past YouTube's bot check (error 150). */
+@Composable
+private fun YoutubeLoginRow() {
+    val loggedIn by ListenYoutubeAuth.loggedIn.collectAsState()
+    LaunchedEffect(Unit) { ListenYoutubeAuth.refresh() }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text("YouTube 登录（实验）", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = (if (loggedIn) "状态：已有 YouTube 登录 Cookie。" else "状态：未登录。") +
+                "播放器报错 150（机器人验证）时可以试试登录。使用 Google 官方登录页，App 不读取、保存或上传账号密码和 Cookie；" +
+                "若 Google 拦截内嵌浏览器登录，该功能无法使用。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        YoutubeLoginButtons(loggedIn)
     }
 }
 

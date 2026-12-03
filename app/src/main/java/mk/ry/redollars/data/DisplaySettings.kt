@@ -29,6 +29,10 @@ data class DisplayPrefs(
     val showQuickReactions: Boolean = true,
     /** Side length multiplier for the musume/blake dynamic emojis. */
     val bubuScale: BubuScale = BubuScale.SMALL,
+    /** Official YouTube IFrame in listen-together. Default off: no autoplay without opt-in. */
+    val youtubeVideoPlayback: Boolean = false,
+    /** Listen-together mini bar under the chat title bar. Default shown. */
+    val showListenMiniBar: Boolean = true,
 )
 
 @Singleton
@@ -49,6 +53,8 @@ class DisplaySettings @Inject constructor(@ApplicationContext context: Context) 
             .putBoolean(KEY_AUTO_MEDIA, next.autoLoadMediaPreviews)
             .putBoolean(KEY_QUICK_REACTIONS, next.showQuickReactions)
             .putString(KEY_BUBU_SCALE, next.bubuScale.name)
+            .putBoolean(KEY_YOUTUBE_VIDEO, next.youtubeVideoPlayback)
+            .putBoolean(KEY_SHOW_LISTEN_BAR, next.showListenMiniBar)
             .apply()
     }
 
@@ -62,6 +68,8 @@ class DisplaySettings @Inject constructor(@ApplicationContext context: Context) 
         bubuScale = store.getString(KEY_BUBU_SCALE, null)
             ?.let { runCatching { BubuScale.valueOf(it) }.getOrNull() }
             ?: BubuScale.SMALL,
+        youtubeVideoPlayback = store.getBoolean(KEY_YOUTUBE_VIDEO, false),
+        showListenMiniBar = store.getBoolean(KEY_SHOW_LISTEN_BAR, true),
     )
 
     private companion object {
@@ -72,5 +80,7 @@ class DisplaySettings @Inject constructor(@ApplicationContext context: Context) 
         const val KEY_AUTO_MEDIA = "auto_load_media_previews"
         const val KEY_QUICK_REACTIONS = "show_quick_reactions"
         const val KEY_BUBU_SCALE = "bubu_scale"
+        const val KEY_YOUTUBE_VIDEO = "youtube_video_playback"
+        const val KEY_SHOW_LISTEN_BAR = "show_listen_mini_bar"
     }
 }

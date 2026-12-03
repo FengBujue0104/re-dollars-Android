@@ -65,6 +65,10 @@ import mk.ry.redollars.ChatViewModel
 import mk.ry.redollars.data.DisplayPrefs
 import mk.ry.redollars.net.MessageDto
 import mk.ry.redollars.net.WsUser
+import mk.ry.redollars.listen.ListenYoutubePolicy
+import mk.ry.redollars.ui.listen.ListenMiniBar
+import mk.ry.redollars.ui.listen.ListenSheet
+import mk.ry.redollars.ui.listen.ListenYoutubePlayer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -91,27 +95,69 @@ fun ChatScreen(
     var showGallery by rememberSaveable { mutableStateOf(false) }
     var showBlockManager by rememberSaveable { mutableStateOf(false) }
     var showDisplaySettings by rememberSaveable { mutableStateOf(false) }
+    var showListen by rememberSaveable { mutableStateOf(false) }
     val displayPrefs by vm.displayPrefs.collectAsState()
+    val listenState by vm.listenState.collectAsState()
+    LaunchedEffect(showListen) {
+        vm.setListenSheetOpen(showListen)
+    }
 
     Scaffold(
         topBar = {
-            ChatTopBar(
-                connected = connected,
-                onlineCount = onlineCount,
-                notificationCount = notifications.size,
-                debugOn = showDebug,
-                onToggleDebug = { showDebug = !showDebug },
-                onSearch = { showSearch = true },
-                onGallery = { showGallery = true },
-                onBlockManager = { showBlockManager = true },
-                onDisplaySettings = { showDisplaySettings = true },
-                onNotifications = { showNotifications = true },
-                backendAuthExpired = vm.backendAuthExpired,
-                onReconnect = vm::reconnect,
-                // Logged in: open the account sheet (status + logout). Logged out: the
-                // login WebView, as before.
-                onAccount = { if (vm.session != null) vm.showAccount = true else onOpenLogin() },
-            )
+            // The listen-together mini bar lives in the top bar so it stays put
+            // when the IME, attach menu, or smiley panel changes the bottom bar
+            // height. Putting it in bottomBar with ChatComposer made the bar
+            // taller than the screen (mini bar + composer + 240.dp panel +
+            // imePadding) and Scaffold's content padding then measured with
+            // negative maxHeight.
+            Column(Modifier.fillMaxWidth()) {
+                ChatTopBar(
+                    connected = connected,
+                    onlineCount = onlineCount,
+                    notificationCount = notifications.size,
+                    debugOn = showDebug,
+                    onToggleDebug = { showDebug = !showDebug },
+                    onSearch = { showSearch = true },
+                    onGallery = { showGallery = true },
+                    onListen = { showListen = true },
+                    onBlockManager = { showBlockManager = true },
+                    onDisplaySettings = { showDisplaySettings = true },
+                    onNotifications = { showNotifications = true },
+                    backendAuthExpired = vm.backendAuthExpired,
+                    onReconnect = vm::reconnect,
+                    // Logged in: open the account sheet (status + logout). Logged out: the
+                    // login WebView, as before.
+                    onAccount = { if (vm.session != null) vm.showAccount = true else onOpenLogin() },
+                )
+                if (displayPrefs.showListenMiniBar &&
+                    (listenState.current != null || listenState.listeners.count > 0)
+                ) {
+                    ListenMiniBar(
+                        state = listenState,
+                        onToggleListening = vm::toggleListening,
+                        onOpen = { showListen = true },
+                        onHide = { vm.updateDisplayPrefs { it.copy(showListenMiniBar = false) } },
+                    )
+                }
+                // Host the official IFrame under the mini bar when the bar is
+                // shown and the listen sheet is closed. A hidden bar must not
+                // keep a YouTube IFrame playing off-screen.
+                val youtubeVideoId = listenState.current?.let { ListenYoutubePolicy.videoId(it) }
+                val showYoutubeHere = ListenYoutubePolicy.shouldCreatePlayer(
+                    settingEnabled = displayPrefs.youtubeVideoPlayback,
+                    listening = listenState.listening,
+                    isYoutube = listenState.youtubeCurrent,
+                    videoId = youtubeVideoId,
+                    visibleHost = displayPrefs.showListenMiniBar && !showListen,
+                )
+                if (showYoutubeHere) {
+                    ListenYoutubePlayer(
+                        controller = vm.youtubePlayer,
+                        allowedToCreate = true,
+                        watchUrl = listenState.current?.playUrl,
+                    )
+                }
+            }
         },
         bottomBar = {
             ChatComposer(
@@ -202,6 +248,24 @@ fun ChatScreen(
         )
     }
 
+    if (showListen) {
+        ListenSheet(
+            state = listenState,
+            loggedIn = vm.session != null && vm.authReady,
+            onToggleListening = vm::toggleListening,
+            onSkip = vm::skipListenTrack,
+            onQueueInput = vm::queueListenInputAwait,
+            onQueueUpload = vm::queueListenUpload,
+            onRemove = vm::removeListenTrack,
+            onSchedule = vm::scheduleListenTrack,
+            onLoadHistory = { vm.loadListenHistory() },
+            onDismissError = vm::dismissListenMessage,
+            onDismiss = { showListen = false },
+            youtubeEnabled = displayPrefs.youtubeVideoPlayback,
+            youtubeController = vm.youtubePlayer,
+        )
+    }
+
     if (showDisplaySettings) {
         DisplaySettingsSheet(
             prefs = displayPrefs,
@@ -260,6 +324,7 @@ private fun ChatTopBar(
     onToggleDebug: () -> Unit,
     onSearch: () -> Unit,
     onGallery: () -> Unit,
+    onListen: () -> Unit,
     onBlockManager: () -> Unit,
     onDisplaySettings: () -> Unit,
     onNotifications: () -> Unit,
@@ -314,6 +379,13 @@ private fun ChatTopBar(
                         onClick = {
                             showMenu = false
                             onGallery()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("一起听") },
+                        onClick = {
+                            showMenu = false
+                            onListen()
                         },
                     )
                     DropdownMenuItem(

@@ -44,6 +44,7 @@ import mk.ry.redollars.net.UserSearchDto
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import mk.ry.redollars.listen.ListenRepository
 import mk.ry.redollars.net.WsEvent
 import mk.ry.redollars.net.WsUser
 import okhttp3.OkHttpClient
@@ -69,10 +70,16 @@ class MessageRepository @Inject constructor(
     private val http: OkHttpClient,
     private val prefs: SharedPreferences,
     @ApplicationScope private val scope: CoroutineScope,
+    private val listen: ListenRepository,
 ) {
     private val rest = RestApi(http)
     private val ws = DollarsWs(http, scope, ::onWsEvent)
     private val uploads = UploadApi(http)
+
+    init {
+        listen.bindWebSocket(ws)
+        listen.setAuthToken(prefs.getString(PREF_AUTH_TOKEN, null))
+    }
 
     /** How many of the newest cached rows the UI shows; grows as the user pages up. */
     private val displayLimit = MutableStateFlow(INITIAL_WINDOW)
@@ -429,6 +436,7 @@ class MessageRepository @Inject constructor(
         authRevision++
         authToken = token
         prefs.edit().putString(PREF_AUTH_TOKEN, token).apply()
+        listen.setAuthToken(token)
         // If token became valid after being null, ensure WS is re-identified
         if (wasNull && token != null && ownUid != 0L) {
             ws.connect(ownUid, null, null)
@@ -771,6 +779,7 @@ class MessageRepository @Inject constructor(
     fun close() = ws.close()
 
     private fun onWsEvent(event: WsEvent) {
+        listen.onWsEvent(event)
         when (event) {
             is WsEvent.Status -> {
                 _connected.value = event.connected
@@ -828,6 +837,7 @@ class MessageRepository @Inject constructor(
                     dao.upsertAll(listOf(event.message.toEntity()))
                 }
             }
+            is WsEvent.ListenState, is WsEvent.ListenListeners -> Unit
             is WsEvent.Log -> log(event.line)
         }
     }

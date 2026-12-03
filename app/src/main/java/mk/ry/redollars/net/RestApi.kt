@@ -460,7 +460,150 @@ class RestApi(private val client: OkHttpClient) {
             .build()
         client.newCall(req).execute().use { it.isSuccessful }
     }
+
+    /** GET /api/v1/listen/state — current track, queue, server clock and listeners. */
+    suspend fun fetchListenState(): ListenStateResponse? = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${Config.BACKEND_API_URL}/listen/state")
+            .header("User-Agent", Config.USER_AGENT)
+            .get()
+            .build()
+        try {
+            client.newCall(req).execute().use { res ->
+                val body = res.body?.string().orEmpty()
+                if (!res.isSuccessful || body.isBlank()) return@withContext null
+                parseListenStateResponse(body)
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    /** GET /api/v1/listen/history?offset=&limit= — played/skipped tracks, newest first. */
+    suspend fun fetchListenHistory(offset: Int = 0, limit: Int = 20): List<ListenTrackDto>? =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${Config.BACKEND_API_URL}/listen/history?offset=$offset&limit=$limit")
+                .header("User-Agent", Config.USER_AGENT)
+                .get()
+                .build()
+            try {
+                client.newCall(req).execute().use { res ->
+                    val body = res.body?.string().orEmpty()
+                    if (!res.isSuccessful || body.isBlank()) return@withContext null
+                    parseListenHistoryResponse(body)?.data
+                }
+            } catch (_: IOException) {
+                null
+            }
+        }
+
+    /**
+     * POST /api/v1/listen/tracks { input } — queue a NetEase song or YouTube video
+     * (URL / short link / id). Requires a backend Bearer token.
+     */
+    suspend fun queueListenInput(
+        input: String,
+        token: String,
+        durationMs: Long? = null,
+    ): ListenActionResult = listenWrite(
+        "POST",
+        "/listen/tracks",
+        token,
+        AppJson.encodeToString(
+            ListenQueueInputRequest.serializer(),
+            ListenQueueInputRequest(input, durationMs),
+        ),
+    )
+
+    /**
+     * POST /api/v1/listen/tracks { source: "upload", url, title, durationMs }.
+     * Requires a backend Bearer token.
+     */
+    suspend fun queueListenUpload(
+        url: String,
+        title: String,
+        durationMs: Long,
+        token: String,
+    ): ListenActionResult = listenWrite(
+        "POST",
+        "/listen/tracks",
+        token,
+        AppJson.encodeToString(ListenQueueUploadRequest.serializer(), ListenQueueUploadRequest("upload", url, title, durationMs)),
+    )
+
+    /** DELETE /api/v1/listen/tracks/{id} — remove a queued track. */
+    suspend fun removeListenTrack(id: Long, token: String): ListenActionResult =
+        listenWrite("DELETE", "/listen/tracks/$id", token, null)
+
+    /**
+     * POST /api/v1/listen/tracks/{id}/schedule { when: now|next|end }.
+     * Play a queued or history track now (queue ahead is kept), next, or at the end
+     * (history only).
+     */
+    suspend fun scheduleListenTrack(id: Long, whenToPlay: String, token: String): ListenActionResult =
+        listenWrite("POST", "/listen/tracks/$id/schedule", token, AppJson.encodeToString(ListenScheduleRequest.serializer(), ListenScheduleRequest(whenToPlay)))
+
+    /**
+     * POST /api/v1/listen/control { action, trackId? }.
+     * The published OpenAPI enum currently documents only `skip`; [trackId] is the
+     * expected current track so stale skips are rejected.
+     */
+    suspend fun listenControl(action: String, trackId: Long?, token: String): ListenActionResult =
+        listenWrite("POST", "/listen/control", token, AppJson.encodeToString(ListenControlRequest.serializer(), ListenControlRequest(action, trackId)))
+
+    private suspend fun listenWrite(
+        method: String,
+        path: String,
+        token: String,
+        jsonBody: String?,
+    ): ListenActionResult = withContext(Dispatchers.IO) {
+        val builder = Request.Builder()
+            .url("${Config.BACKEND_API_URL}$path")
+            .header("User-Agent", Config.USER_AGENT)
+            .header("Authorization", "Bearer $token")
+        val body = jsonBody?.toRequestBody(jsonMedia)
+        when (method) {
+            "POST" -> builder.post(body ?: "".toRequestBody(jsonMedia))
+            "DELETE" -> if (body != null) builder.delete(body) else builder.delete()
+            else -> builder.method(method, body)
+        }
+        try {
+            client.newCall(builder.build()).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val parsed = raw.takeIf { it.isNotBlank() }?.let(::parseListenStateResponse)
+                when {
+                    res.code == 401 || res.code == 403 ->
+                        ListenActionResult(false, parsed, parsed?.message ?: "需要登录")
+                    parsed != null && parsed.status ->
+                        ListenActionResult(true, parsed, parsed.message)
+                    parsed != null ->
+                        ListenActionResult(false, parsed, parsed.message ?: "操作失败")
+                    res.isSuccessful ->
+                        ListenActionResult(true, message = null)
+                    else ->
+                        ListenActionResult(false, message = "HTTP ${res.code}")
+                }
+            }
+        } catch (e: IOException) {
+            ListenActionResult(false, message = e.message ?: "网络错误")
+        }
+    }
 }
+
+@kotlinx.serialization.Serializable
+private data class ListenQueueUploadRequest(
+    val source: String,
+    val url: String,
+    val title: String,
+    val durationMs: Long,
+)
+
+@kotlinx.serialization.Serializable
+private data class ListenScheduleRequest(val `when`: String)
+
+@kotlinx.serialization.Serializable
+private data class ListenControlRequest(val action: String, val trackId: Long? = null)
 
 @kotlinx.serialization.Serializable
 private data class PushRegisterRequest(val token: String, val platform: String)

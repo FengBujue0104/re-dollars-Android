@@ -34,6 +34,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import mk.ry.redollars.data.FetchedImage
 import mk.ry.redollars.data.DisplayPrefs
 import mk.ry.redollars.data.DisplaySettings
+import mk.ry.redollars.listen.ListenRepository
+import mk.ry.redollars.listen.ListenYoutubeController
 import mk.ry.redollars.data.MessageRepository
 import mk.ry.redollars.net.AppJson
 import mk.ry.redollars.net.MessageDto
@@ -67,7 +69,9 @@ data class VoiceDraft(
 @HiltViewModel
 class ChatViewModel @Inject constructor(
     private val repo: MessageRepository,
+    private val listenRepo: ListenRepository,
     private val displaySettings: DisplaySettings,
+    val youtubePlayer: ListenYoutubeController,
     @param:ApplicationContext private val appContext: Context,
     private val savedState: SavedStateHandle,
 ) : ViewModel() {
@@ -100,6 +104,29 @@ class ChatViewModel @Inject constructor(
     val displayPrefs: StateFlow<DisplayPrefs> = displaySettings.prefs
     fun updateDisplayPrefs(transform: (DisplayPrefs) -> DisplayPrefs) =
         displaySettings.update(transform)
+
+    val listenState = listenRepo.state
+    fun toggleListening() = listenRepo.toggleListening()
+    fun setListenSheetOpen(open: Boolean) = listenRepo.setListenSheetOpen(open)
+    fun dismissListenMessage() = listenRepo.clearMessage()
+    fun loadListenHistory(reset: Boolean = false) {
+        viewModelScope.launch { listenRepo.loadHistory(reset) }
+    }
+    fun queueListenInput(input: String, durationMs: Long? = null, done: (Boolean) -> Unit = {}) {
+        viewModelScope.launch { done(listenRepo.queueInput(input, durationMs)) }
+    }
+    suspend fun queueListenInputAwait(input: String, durationMs: Long? = null): Boolean =
+        listenRepo.queueInput(input, durationMs)
+    suspend fun queueListenUpload(uri: Uri, name: String?): Boolean = listenRepo.queueUpload(uri, name)
+    fun skipListenTrack() {
+        viewModelScope.launch { listenRepo.skipCurrent() }
+    }
+    fun removeListenTrack(id: Long) {
+        viewModelScope.launch { listenRepo.removeTrack(id) }
+    }
+    fun scheduleListenTrack(id: Long, whenToPlay: String) {
+        viewModelScope.launch { listenRepo.scheduleTrack(id, whenToPlay) }
+    }
 
     // ---- UI-only state ----
     var session by mutableStateOf<SessionInfo?>(null); private set
@@ -221,6 +248,7 @@ class ChatViewModel @Inject constructor(
         if (started) return
         started = true
         repo.connect(uid = 0) // anonymous read connection until the user logs in
+        listenRepo.start()
     }
 
     /** Force a fresh WebSocket connection (tap the top-bar status when offline). */

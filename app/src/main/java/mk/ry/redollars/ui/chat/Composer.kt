@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
@@ -69,7 +70,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -137,6 +140,37 @@ private fun replyPreview(content: String): String = content
     .take(50)
     .ifEmpty { "…" }
 
+/**
+ * IME and the in-composer smiley/attach panel are mutually exclusive.
+ * [ChatComposer] also applies [androidx.compose.foundation.layout.imePadding],
+ * so composing the 240.dp panel in the same frame as a visible IME (and,
+ * historically, a listen mini-bar in the same Scaffold bottomBar) can make
+ * the bottom bar taller than the window.
+ */
+internal fun composerPanelVisible(requested: Boolean, imeVisible: Boolean): Boolean =
+    requested && !imeVisible
+
+/**
+ * Height in px the smiley/attach panel may occupy, or 0 if it must stay closed.
+ * Caps the panel so window - IME - [reservedChromePx] cannot go negative.
+ */
+internal fun composerPanelHeightPx(
+    windowHeightPx: Int,
+    imeHeightPx: Int,
+    reservedChromePx: Int,
+    preferredPanelPx: Int,
+    imeVisible: Boolean,
+): Int {
+    if (imeVisible) return 0
+    val remaining = windowHeightPx - imeHeightPx.coerceAtLeast(0) - reservedChromePx.coerceAtLeast(0)
+    if (remaining <= 0 || preferredPanelPx <= 0) return 0
+    return preferredPanelPx.coerceAtMost(remaining)
+}
+
+/** Top app bar + optional listen mini-bar + input row + nav/status reservation. */
+internal val ComposerReservedChromeDp = 280.dp
+internal val ComposerPreferredPanelDp = 240.dp
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatComposer(
@@ -177,8 +211,22 @@ fun ChatComposer(
     // keyboard below, so this effect never fights the toggle.
     val imeVisible = WindowInsets.isImeVisible
     LaunchedEffect(imeVisible) { if (imeVisible) showSmilies = false }
+    val showPanel = composerPanelVisible(showSmilies, imeVisible)
+    val density = LocalDensity.current
+    val windowHeightPx = LocalWindowInfo.current.containerSize.height
+    val imeHeightPx = WindowInsets.ime.getBottom(density)
+    val preferredPanelPx = with(density) { ComposerPreferredPanelDp.roundToPx() }
+    val reservedChromePx = with(density) { ComposerReservedChromeDp.roundToPx() }
+    val panelHeightPx = composerPanelHeightPx(
+        windowHeightPx = windowHeightPx,
+        imeHeightPx = imeHeightPx,
+        reservedChromePx = reservedChromePx,
+        preferredPanelPx = preferredPanelPx,
+        imeVisible = imeVisible,
+    )
+    val panelHeight = with(density) { panelHeightPx.toDp() }
     // A back gesture closes the panel before it can pop the screen.
-    BackHandler(enabled = showSmilies) { showSmilies = false }
+    BackHandler(enabled = showPanel) { showSmilies = false }
     val micPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> if (granted) onStartVoice() }
@@ -259,7 +307,14 @@ fun ChatComposer(
                         }
                         Box {
                             var showAttach by remember { mutableStateOf(false) }
-                            IconButton(onClick = { showAttach = true }) {
+                            IconButton(onClick = {
+                                showAttach = true
+                                // Hide the IME and smiley panel first so the menu is not
+                                // anchored in an edge-to-edge bottom bar that is still
+                                // ime-padded / 240.dp taller than the window.
+                                showSmilies = false
+                                keyboard?.hide()
+                            }) {
                                 Icon(
                                     Icons.Filled.Add,
                                     contentDescription = "Attach",
@@ -334,7 +389,7 @@ fun ChatComposer(
                         }
                     }
                 }
-                AnimatedVisibility(visible = showSmilies) {
+                AnimatedVisibility(visible = showPanel && panelHeightPx > 0) {
                     SmileyPicker(
                         onPick = { code ->
                             onInsertSmiley(code)
@@ -342,7 +397,7 @@ fun ChatComposer(
                         },
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         columns = GridCells.Adaptive(minSize = 44.dp),
-                        gridHeight = 240.dp,
+                        gridHeight = panelHeight,
                         groups = Smilies.composerGroups,
                         favorites = favorites,
                         onPickSticker = { url ->
