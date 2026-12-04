@@ -232,9 +232,13 @@ fun ListenSheet(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        val added = track.addedBy?.nickname?.takeIf { it.isNotBlank() }
+                        val added = track.addedByLabel()
                         if (added != null) {
-                            Text("由 $added 点播", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(added, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        val prioritized = track.prioritizedByLabel()
+                        if (prioritized != null) {
+                            Text(prioritized, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         val durationText = track.durationMs?.let { "${formatListenClock(position)} / ${formatListenClock(it)}" }
                             ?: formatListenClock(position)
@@ -525,10 +529,20 @@ private fun TrackRow(
                     track.artist?.takeIf { it.isNotBlank() },
                     track.sourceLabel(),
                     track.durationMs?.let(::formatListenClock),
-                    track.addedBy?.nickname?.takeIf { it.isNotBlank() }?.let { "by $it" },
+                    track.addedByLabel(),
                 ).joinToString(" · ")
                 if (meta.isNotBlank()) {
                     Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val prioritized = track.prioritizedByLabel()
+                if (prioritized != null) {
+                    Text(
+                        prioritized,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -572,7 +586,7 @@ private fun ListenerRow(user: ListenUserDto) {
             contentScale = ContentScale.Crop,
         )
         Spacer(Modifier.width(10.dp))
-        Text(user.nickname.ifBlank { user.id.toString() }, style = MaterialTheme.typography.bodyMedium)
+        Text(user.displayName() ?: user.id.toString(), style = MaterialTheme.typography.bodyMedium)
     }
 }
 

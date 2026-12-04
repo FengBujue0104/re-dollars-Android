@@ -12,7 +12,18 @@ data class ListenUserDto(
     @Serializable(with = FlexLongSerializer::class) val id: Long = 0,
     val nickname: String = "",
     val avatar: String = "",
-)
+) {
+    /**
+     * Label used next to 点播 / 置顶. Live `addedBy` has nickname+avatar;
+     * live `prioritizedBy` has been observed as `{id, nickname}` only (no
+     * avatar, and no separate username field). Nickname wins; otherwise the
+     * numeric id.
+     */
+    fun displayName(): String? {
+        nickname.trim().takeIf { it.isNotBlank() }?.let { return it }
+        return id.takeIf { it != 0L }?.toString()
+    }
+}
 
 /**
  * One listen-together track as returned by GET /listen/state, GET /listen/history
@@ -62,6 +73,12 @@ data class ListenTrackDto(
         SOURCE_BILIBILI -> "B 站"
         else -> source
     }
+
+    fun addedByLabel(): String? =
+        addedBy?.displayName()?.let { "由 $it 点播" }
+
+    fun prioritizedByLabel(): String? =
+        prioritizedBy?.displayName()?.let { "由 $it 置顶" }
 }
 
 @Serializable

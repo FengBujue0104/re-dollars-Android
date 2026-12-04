@@ -116,10 +116,36 @@ class ListenStateParseTest {
         assertNull(parsed.playableUrl())
         assertEquals("隔壁的王某某", parsed.prioritizedBy!!.nickname)
         assertEquals(233345L, parsed.prioritizedBy!!.id)
+        assertEquals("由 隔壁的王某某 置顶", parsed.prioritizedByLabel())
+        assertEquals("由 隔壁的王某某 点播", parsed.addedByLabel())
         assertEquals(
             "https://www.bilibili.com/video/BV1aTvieqEfw/?p=1",
             parsed.playUrl,
         )
+    }
+
+    @Test
+    fun parsesLivePrioritizedByObjectWithoutAvatar() {
+        val parsed = parseListenStateResponse(PRIORITIZED_QUEUE_JSON)!!.state!!.queue.single()
+        assertEquals(1058L, parsed.id)
+        val by = parsed.prioritizedBy
+        assertNotNull(by)
+        assertEquals(752263L, by!!.id)
+        assertEquals("白葱", by.nickname)
+        assertEquals("", by.avatar)
+        assertEquals("白葱", by.displayName())
+        assertEquals("由 白葱 置顶", parsed.prioritizedByLabel())
+        assertEquals("由 木晞i 点播", parsed.addedByLabel())
+    }
+
+    @Test
+    fun userDisplayNamePrefersNicknameThenId() {
+        assertEquals("白葱", ListenUserDto(id = 752263, nickname = "白葱").displayName())
+        assertEquals("白葱", ListenUserDto(id = 752263, nickname = "  白葱  ").displayName())
+        assertEquals("752263", ListenUserDto(id = 752263, nickname = "  ").displayName())
+        assertNull(ListenUserDto(id = 0, nickname = "").displayName())
+        assertNull(ListenTrackDto().prioritizedByLabel())
+        assertNull(ListenTrackDto().addedByLabel())
     }
 
     @Test
@@ -304,5 +330,36 @@ private const val BILIBILI_HISTORY_JSON = """
       "endedAt": 1796389082927
     }
   ]
+}
+"""
+
+private const val PRIORITIZED_QUEUE_JSON = """
+{
+  "status": true,
+  "state": {
+    "current": {"id": 1, "source": "netease", "title": "x", "status": "playing", "startedAt": 1},
+    "startedAtMs": 1,
+    "queue": [
+      {
+        "id": 1058,
+        "source": "bilibili",
+        "sourceId": "BV1example_p1",
+        "playUrl": "https://www.bilibili.com/video/BV1example/?p=1",
+        "title": "地球文明即将灭绝？【李文亚：地的运动】",
+        "artist": "example",
+        "durationMs": 1000,
+        "addedBy": {
+          "id": 641497,
+          "nickname": "木晞i",
+          "avatar": "https://lain.bgm.tv/pic/user/l/000/64/14/641497.jpg"
+        },
+        "prioritizedBy": {"id": 752263, "nickname": "白葱"},
+        "status": "queued",
+        "createdAt": 1
+      }
+    ],
+    "serverNow": 2
+  },
+  "listeners": {"count": 0, "users": []}
 }
 """

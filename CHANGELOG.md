@@ -3,6 +3,20 @@
 v0.0 — v0.3.18 为旧版本号方案下的历史发布说明（保留备查）。
 自 v1.2 起改用上游版本号方案（versionName 1.2 / versionCode 3），发布由 GitHub Actions 自动完成。
 
+## v1.6.9 — 一起听：显示「由谁置顶」  (2026-12-04)
+
+在 v1.6.8 基础上补齐源站 `prioritizedBy` 的展示。versionCode **21** / versionName **1.6.9**。YouTube 官方 IFrame 播放器、证书固定、点歌/播放协议均未改。
+
+## 改动
+- 线上公开状态和历史里，`prioritizedBy` 是对象 `{id, nickname}`（id 为数字；已见表 17 条样本均无 `avatar`，也没有单独的用户名字段）。与 `addedBy`（`{id, nickname, avatar}`）共用 `ListenUserDto`，缺头像时按空字符串容错。
+- 显示名：昵称优先，昵称为空时用数字 id。非空时在曲目详情和队列/历史列表显示「由 xxx 置顶」（列表单独一行，避免挤掉来源/点歌人）；为空不显示。点歌人文案统一为「由 xxx 点播」。
+- OpenAPI 没有单独的「置顶」接口。已有的 `POST /listen/tracks/{id}/schedule`（立即播放/下一首/队尾）可能是写入该字段的途径，应用里这些按钮已存在，本次不新增操作。
+
+## 测试
+- `ListenStateParseTest` 增加真实队列/历史形状的 `prioritizedBy` 解析与文案断言。相关单元测试应全部通过。
+
+---
+
 ## v1.6.8 — 一起听：支持源站 B 站音频点播的界面与等待提示  (2026-12-04)
 
 针对源站更新：服务端可解析并缓存 B 站音频后再入队。versionCode **20** / versionName **1.6.8**。YouTube 官方 IFrame 播放器、来源配置、证书固定与一起听同步协议均未改；客户端不解析 B 站直链，只复用服务端 `listen-cache` 的 `streamUrl` 和原有 ExoPlayer 通路。
