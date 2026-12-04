@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import mk.ry.redollars.listen.ListenBilibiliPolicy
 import mk.ry.redollars.listen.ListenPlaybackPolicy
 import mk.ry.redollars.listen.ListenUiState
 import mk.ry.redollars.listen.ListenYoutubeController
@@ -113,6 +114,7 @@ fun ListenMiniBar(
                     )
                     val subtitle = listOfNotNull(
                         track.artist?.takeIf { it.isNotBlank() },
+                        track.sourceLabel(),
                         "${state.listeners.count} 人在听",
                     ).joinToString(" · ")
                     Text(
@@ -225,6 +227,11 @@ fun ListenSheet(
                         if (!track.artist.isNullOrBlank()) {
                             Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        Text(
+                            text = track.sourceLabel(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         val added = track.addedBy?.nickname?.takeIf { it.isNotBlank() }
                         if (added != null) {
                             Text("由 $added 点播", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -285,6 +292,21 @@ fun ListenSheet(
                         }
                     }
                 }
+                if (track.isBilibili) {
+                    Spacer(Modifier.height(8.dp))
+                    val watchUrl = ListenBilibiliPolicy.watchUrl(track)
+                    if (watchUrl != null) {
+                        TextButton(
+                            onClick = {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(watchUrl)))
+                            },
+                        ) {
+                            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("在 B 站打开")
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = onToggleListening) {
@@ -323,7 +345,7 @@ fun ListenSheet(
                     onValueChange = { input = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("网易云 / YouTube 链接或歌曲 ID") },
+                    label = { Text("网易云 / YouTube / B 站链接、b23.tv 或 BV 号") },
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                     Button(
@@ -510,15 +532,26 @@ private fun TrackRow(
                 }
             }
         }
-        if (loggedIn) {
+        val context = LocalContext.current
+        val watchUrl = ListenBilibiliPolicy.watchUrl(track)
+        if (watchUrl != null || loggedIn) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onPlayNow, enabled = !busy) { Text("立即播放") }
-                TextButton(onClick = onPlayNext, enabled = !busy) { Text("下一首") }
-                if (showEnd && onPlayEnd != null) {
-                    TextButton(onClick = onPlayEnd, enabled = !busy) { Text("队尾") }
+                if (watchUrl != null) {
+                    TextButton(
+                        onClick = {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(watchUrl)))
+                        },
+                    ) { Text("在 B 站打开") }
                 }
-                if (onRemove != null) {
-                    TextButton(onClick = onRemove, enabled = !busy) { Text("移除") }
+                if (loggedIn) {
+                    TextButton(onClick = onPlayNow, enabled = !busy) { Text("立即播放") }
+                    TextButton(onClick = onPlayNext, enabled = !busy) { Text("下一首") }
+                    if (showEnd && onPlayEnd != null) {
+                        TextButton(onClick = onPlayEnd, enabled = !busy) { Text("队尾") }
+                    }
+                    if (onRemove != null) {
+                        TextButton(onClick = onRemove, enabled = !busy) { Text("移除") }
+                    }
                 }
             }
         }
@@ -553,9 +586,3 @@ private fun CoverArt(url: String?, modifier: Modifier = Modifier) {
     )
 }
 
-private fun ListenTrackDto.sourceLabel(): String = when (source) {
-    "netease" -> "网易云"
-    "youtube" -> "YouTube"
-    "upload" -> "上传"
-    else -> source
-}

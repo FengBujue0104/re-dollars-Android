@@ -30,6 +30,7 @@ data class ListenTrackDto(
     val cover: String? = null,
     @Serializable(with = FlexLongOrNullSerializer::class) val durationMs: Long? = null,
     val addedBy: ListenUserDto? = null,
+    val prioritizedBy: ListenUserDto? = null,
     val status: String = "",
     @Serializable(with = FlexLongOrNullSerializer::class) val createdAt: Long? = null,
     @Serializable(with = FlexLongOrNullSerializer::class) val startedAt: Long? = null,
@@ -37,19 +38,30 @@ data class ListenTrackDto(
 ) {
     /**
      * URL the Android player can actually open.
-     * NetEase tracks prefer the backend `listen-cache` copy on rd.ry.mk; uploads
-     * are served from the `playUrl` (lsky.ry.mk). YouTube only has a watch URL,
-     * which is not a playable audio stream.
+     * NetEase and Bilibili tracks prefer the backend `listen-cache` copy on
+     * rd.ry.mk; uploads are served from the `playUrl` (lsky.ry.mk). YouTube
+     * only has a watch URL, which is not a playable audio stream. A Bilibili
+     * `playUrl` is also a watch page, so it is never used as a stream.
      */
     fun playableUrl(): String? {
         if (source == SOURCE_YOUTUBE) return null
         val cached = streamUrl?.trim().orEmpty()
         if (cached.isNotEmpty()) return cached
+        if (source == SOURCE_BILIBILI) return null
         val direct = playUrl.trim()
         return direct.takeIf { it.startsWith("http") }
     }
 
     val isYoutube: Boolean get() = source == SOURCE_YOUTUBE
+    val isBilibili: Boolean get() = source == SOURCE_BILIBILI
+
+    fun sourceLabel(): String = when (source) {
+        SOURCE_NETEASE -> "网易云"
+        SOURCE_YOUTUBE -> "YouTube"
+        SOURCE_UPLOAD -> "上传"
+        SOURCE_BILIBILI -> "B 站"
+        else -> source
+    }
 }
 
 @Serializable
@@ -96,9 +108,10 @@ data class ListenActionResult(
 )
 
 /**
- * POST /api/v1/listen/tracks body for a NetEase or YouTube queue input.
+ * POST /api/v1/listen/tracks body for a NetEase, YouTube or Bilibili queue input.
  * [durationMs] is required for YouTube (the official-player-measured length used
- * when the server cannot read it) and omitted for NetEase.
+ * when the server cannot read it) and omitted for NetEase and Bilibili (the
+ * server downloads Bilibili audio and reads the duration itself).
  */
 @Serializable
 data class ListenQueueInputRequest(
@@ -110,6 +123,7 @@ data class ListenQueueInputRequest(
 const val SOURCE_NETEASE = "netease"
 const val SOURCE_YOUTUBE = "youtube"
 const val SOURCE_UPLOAD = "upload"
+const val SOURCE_BILIBILI = "bilibili"
 
 const val LISTEN_STATUS_PLAYING = "playing"
 const val LISTEN_STATUS_QUEUED = "queued"

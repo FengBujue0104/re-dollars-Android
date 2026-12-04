@@ -85,6 +85,44 @@ class ListenStateParseTest {
     }
 
     @Test
+    fun parsesLiveBilibiliQueueTrackAndPrefersCacheStream() {
+        val parsed = parseListenStateResponse(BILIBILI_STATE_JSON)
+        assertNotNull(parsed)
+        val track = parsed!!.state!!.queue.single()
+        assertEquals("bilibili", track.source)
+        assertTrue(track.isBilibili)
+        assertFalse(track.isYoutube)
+        assertEquals("B 站", track.sourceLabel())
+        assertEquals("BV1dPxn6nEEj_p1", track.sourceId)
+        assertEquals("https://www.bilibili.com/video/BV1dPxn6nEEj/?p=1", track.playUrl)
+        assertEquals(
+            "https://rd.ry.mk/listen-cache/bilibili-BV1dPxn6nEEj_p1-88babc28e7d5.m4a",
+            track.playableUrl(),
+        )
+        assertEquals(
+            "https://i1.hdslb.com/bfs/archive/75d203a8760c55a3cf2a9dd6a05cdbf7e16afc14.jpg",
+            track.cover,
+        )
+        assertEquals(1_137_720L, track.durationMs)
+        assertEquals("中二电波台", track.artist)
+        assertNull(track.prioritizedBy)
+    }
+
+    @Test
+    fun bilibiliWithoutStreamUrlIsNotPlayableViaWatchPage() {
+        val parsed = parseListenHistoryResponse(BILIBILI_HISTORY_JSON)!!.data.single()
+        assertTrue(parsed.isBilibili)
+        assertEquals("B 站", parsed.sourceLabel())
+        assertNull(parsed.playableUrl())
+        assertEquals("隔壁的王某某", parsed.prioritizedBy!!.nickname)
+        assertEquals(233345L, parsed.prioritizedBy!!.id)
+        assertEquals(
+            "https://www.bilibili.com/video/BV1aTvieqEfw/?p=1",
+            parsed.playUrl,
+        )
+    }
+
+    @Test
     fun parsesListenStateWebsocketFrame() {
         val obj = AppJson.parseToJsonElement(STATE_WS_JSON) as kotlinx.serialization.json.JsonObject
         val type = obj["type"]?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content
@@ -202,5 +240,69 @@ private const val STATE_WS_JSON = """
     "serverNow": 1796221086822
   },
   "event": {"kind": "advanced", "track": {"id": 197, "title": "劣等哀歌"}}
+}
+"""
+
+private const val BILIBILI_STATE_JSON = """
+{
+  "status": true,
+  "state": {
+    "current": {
+      "id": 1047,
+      "source": "upload",
+      "playUrl": "https://lsky.ry.mk/f/2026/12/04/example.mp3",
+      "title": "upload-current",
+      "durationMs": 1000,
+      "status": "playing",
+      "startedAt": 1796389000000
+    },
+    "startedAtMs": 1796389000000,
+    "queue": [
+      {
+        "id": 1034,
+        "source": "bilibili",
+        "sourceId": "BV1dPxn6nEEj_p1",
+        "playUrl": "https://www.bilibili.com/video/BV1dPxn6nEEj/?p=1",
+        "title": "[TV2] 为什么第二季总是会翻车？从边缘行者2说起【TV2讲道理】",
+        "artist": "中二电波台",
+        "cover": "https://i1.hdslb.com/bfs/archive/75d203a8760c55a3cf2a9dd6a05cdbf7e16afc14.jpg",
+        "durationMs": 1137720,
+        "addedBy": {
+          "id": 752263,
+          "nickname": "白葱",
+          "avatar": "https://lain.bgm.tv/pic/user/l/000/75/22/752263_VPo6P.jpg?r=1790087220&hd=1"
+        },
+        "status": "queued",
+        "createdAt": 1796389005448,
+        "streamUrl": "https://rd.ry.mk/listen-cache/bilibili-BV1dPxn6nEEj_p1-88babc28e7d5.m4a"
+      }
+    ],
+    "serverNow": 1796389005450
+  },
+  "listeners": {"count": 1, "users": []}
+}
+"""
+
+private const val BILIBILI_HISTORY_JSON = """
+{
+  "status": true,
+  "data": [
+    {
+      "id": 1033,
+      "source": "bilibili",
+      "sourceId": "BV1aTvieqEfw_p1",
+      "playUrl": "https://www.bilibili.com/video/BV1aTvieqEfw/?p=1",
+      "title": "波西米亚狂想抽",
+      "artist": "丁斯塔科维奇",
+      "cover": "https://i0.hdslb.com/bfs/archive/c3cd3d2197bfccb88e156dbc74b3ec92024e492b.jpg",
+      "durationMs": 362184,
+      "addedBy": {"id": 233345, "nickname": "隔壁的王某某"},
+      "prioritizedBy": {"id": 233345, "nickname": "隔壁的王某某"},
+      "status": "played",
+      "createdAt": 1796388608487,
+      "startedAt": 1796388719947,
+      "endedAt": 1796389082927
+    }
+  ]
 }
 """

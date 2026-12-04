@@ -3,6 +3,22 @@
 v0.0 — v0.3.18 为旧版本号方案下的历史发布说明（保留备查）。
 自 v1.2 起改用上游版本号方案（versionName 1.2 / versionCode 3），发布由 GitHub Actions 自动完成。
 
+## v1.6.8 — 一起听：支持源站 B 站音频点播的界面与等待提示  (2026-12-04)
+
+针对源站更新：服务端可解析并缓存 B 站音频后再入队。versionCode **20** / versionName **1.6.8**。YouTube 官方 IFrame 播放器、来源配置、证书固定与一起听同步协议均未改；客户端不解析 B 站直链，只复用服务端 `listen-cache` 的 `streamUrl` 和原有 ExoPlayer 通路。
+
+## 改动
+- 来源 `bilibili` 显示为「B 站」（顶栏副标题、曲目详情、队列/历史元信息）。
+- 点歌输入框提示支持 B 站视频链接、b23.tv 短链和 BV 号。提交这类输入时显示「正在解析 B 站音频，约需 10 秒」，并将该次 POST 的读写/总超时延长到 90 秒，避免被默认 30 秒打断。仍只把原始 `input` 交给服务端。
+- B 站曲目在详情区和队列/历史行提供「在 B 站打开」，使用服务端返回的 `playUrl`，若无合法 http(s) 链接再按已观察到的 `sourceId`（`{BVid}_p{分P}`）拼页面地址。
+- 数据模型增加可空 `prioritizedBy` 并容错解析。OpenAPI 未记录该字段，前端源码在未登录下看不到，含义无法从源站可靠确认，因此列表里不显示。
+- `playableUrl()` 对 B 站只使用 `streamUrl`（`playUrl` 是观看页，不能交给 ExoPlayer）。
+
+## 测试
+- 新增 `ListenBilibiliPolicyTest`，并扩展 `ListenStateParseTest` / `ListenYoutubePolicyTest`：用线上公开状态里的真实 B 站曲目形状校验解析、`streamUrl` 播放地址、封面 URL、`prioritizedBy` 容错，以及点歌输入不会被误判为 YouTube。相关单元测试应全部通过。
+
+---
+
 ## v1.6.7 — 一起听：播放器只保留 200×200 窗口，去掉多余控件和诊断  (2026-12-03)
 
 针对 v1.6.6 反馈「A/B/C 三种渲染模式都不显示画面，就这样吧，把多余的控件和文本去掉」。versionCode **19** / versionName **1.6.7**。登录、同步（偏差 >4s 才 seek、无倍速追赶）、最低画质请求、来源配置、证书固定与一起听协议均未改；仍只用系统 WebView + 官方 IFrame Player API，播放器保持可见、不透明、不小于 200×200，不抽直链、不在后台播放。

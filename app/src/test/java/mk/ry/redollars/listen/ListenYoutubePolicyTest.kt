@@ -227,6 +227,9 @@ class ListenYoutubePolicyTest {
         assertNull(ListenYoutubePolicy.videoIdFromQueueInput("https://163cn.tv/abc"))
         assertNull(ListenYoutubePolicy.videoIdFromQueueInput("186516"))
         assertNull(ListenYoutubePolicy.videoIdFromQueueInput(""))
+        assertNull(ListenYoutubePolicy.videoIdFromQueueInput("https://www.bilibili.com/video/BV1dPxn6nEEj/?p=1"))
+        assertNull(ListenYoutubePolicy.videoIdFromQueueInput("https://b23.tv/abcdefg"))
+        assertNull(ListenYoutubePolicy.videoIdFromQueueInput("BV1dPxn6nEEj"))
     }
 
     @Test
@@ -257,6 +260,21 @@ class ListenYoutubePolicyTest {
         ) as ListenYoutubePolicy.QueueSubmitDecision.Submit
         assertNull(fromUrl.request.durationMs)
     }
+
+    @Test
+    fun bilibiliQueueCanSubmitInputOnlyAndIsNotTreatedAsYoutube() {
+        val url = "https://www.bilibili.com/video/BV1dPxn6nEEj/?p=1"
+        val decided = ListenYoutubePolicy.decideQueueSubmit(url, durationMs = null)
+        assertTrue(decided is ListenYoutubePolicy.QueueSubmitDecision.Submit)
+        val request = (decided as ListenYoutubePolicy.QueueSubmitDecision.Submit).request
+        assertEquals(url, request.input)
+        assertNull(request.durationMs)
+
+        val fromBv = ListenYoutubePolicy.decideQueueSubmit("BV1dPxn6nEEj", durationMs = null)
+        assertTrue(fromBv is ListenYoutubePolicy.QueueSubmitDecision.Submit)
+        assertNull((fromBv as ListenYoutubePolicy.QueueSubmitDecision.Submit).request.durationMs)
+    }
+
 
     @Test
     fun durationMsFromOfficialPlayerSeconds() {

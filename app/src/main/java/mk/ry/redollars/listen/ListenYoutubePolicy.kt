@@ -94,12 +94,14 @@ object ListenYoutubePolicy {
 
     /**
      * Video id if this queue input is a YouTube URL or 11-character id.
-     * NetEase links and numeric song ids return null so that path is unchanged.
+     * NetEase links, Bilibili links/BV ids, and numeric song ids return null
+     * so those paths are posted as `input` only.
      */
     fun videoIdFromQueueInput(input: String): String? {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return null
         if (NETEASE_HINT.containsMatchIn(trimmed)) return null
+        if (ListenBilibiliPolicy.looksLikeQueueInput(trimmed)) return null
         if (trimmed.all { it.isDigit() }) return null
         return videoId(trimmed.takeIf { VIDEO_ID.matches(it) }, trimmed)
     }
@@ -127,7 +129,7 @@ object ListenYoutubePolicy {
     fun decideQueueSubmit(input: String, durationMs: Long?): QueueSubmitDecision {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) {
-            return QueueSubmitDecision.Reject("请输入网易云或 YouTube 链接")
+            return QueueSubmitDecision.Reject("请输入网易云、YouTube 或 B 站链接")
         }
         val videoId = videoIdFromQueueInput(trimmed)
         if (videoId == null) {

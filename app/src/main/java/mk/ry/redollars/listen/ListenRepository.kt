@@ -229,7 +229,20 @@ class ListenRepository @Inject constructor(
             is ListenYoutubePolicy.QueueSubmitDecision.Reject -> return fail(decision.message)
             is ListenYoutubePolicy.QueueSubmitDecision.Submit -> {
                 val request = decision.request
-                return mutate { rest.queueListenInput(request.input, token, request.durationMs) }
+                val bilibili = ListenBilibiliPolicy.looksLikeQueueInput(request.input)
+                if (bilibili) {
+                    _state.update {
+                        it.copy(statusMessage = ListenBilibiliPolicy.QUEUE_WAIT_MESSAGE)
+                    }
+                }
+                return mutate {
+                    rest.queueListenInput(
+                        request.input,
+                        token,
+                        request.durationMs,
+                        timeoutMs = if (bilibili) ListenBilibiliPolicy.QUEUE_TIMEOUT_MS else null,
+                    )
+                }
             }
         }
     }
@@ -283,12 +296,12 @@ class ListenRepository @Inject constructor(
             _state.update { it.copy(listeners = listeners) }
         }
         scope.launch { refresh() }
-        _state.update { it.copy(actionBusy = false, actionError = null) }
+        _state.update { it.copy(actionBusy = false, actionError = null, statusMessage = null) }
         return true
     }
 
     private fun fail(message: String): Boolean {
-        _state.update { it.copy(actionBusy = false, actionError = message) }
+        _state.update { it.copy(actionBusy = false, actionError = message, statusMessage = null) }
         return false
     }
 

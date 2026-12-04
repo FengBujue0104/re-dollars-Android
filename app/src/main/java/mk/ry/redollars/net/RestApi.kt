@@ -13,6 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
 
 /** Outcome of GET /auth/me: distinguish a definitively-invalid token from a
@@ -499,13 +500,16 @@ class RestApi(private val client: OkHttpClient) {
         }
 
     /**
-     * POST /api/v1/listen/tracks { input } — queue a NetEase song or YouTube video
-     * (URL / short link / id). Requires a backend Bearer token.
+     * POST /api/v1/listen/tracks { input } — queue a NetEase song, YouTube
+     * video or Bilibili video (URL / short link / id). Requires a backend
+     * Bearer token. [timeoutMs] is used for Bilibili, which the server
+     * downloads before the request returns (~10s, with headroom).
      */
     suspend fun queueListenInput(
         input: String,
         token: String,
         durationMs: Long? = null,
+        timeoutMs: Long? = null,
     ): ListenActionResult = listenWrite(
         "POST",
         "/listen/tracks",
@@ -514,6 +518,7 @@ class RestApi(private val client: OkHttpClient) {
             ListenQueueInputRequest.serializer(),
             ListenQueueInputRequest(input, durationMs),
         ),
+        timeoutMs = timeoutMs,
     )
 
     /**
@@ -557,6 +562,7 @@ class RestApi(private val client: OkHttpClient) {
         path: String,
         token: String,
         jsonBody: String?,
+        timeoutMs: Long? = null,
     ): ListenActionResult = withContext(Dispatchers.IO) {
         val builder = Request.Builder()
             .url("${Config.BACKEND_API_URL}$path")
@@ -568,8 +574,17 @@ class RestApi(private val client: OkHttpClient) {
             "DELETE" -> if (body != null) builder.delete(body) else builder.delete()
             else -> builder.method(method, body)
         }
+        val http = if (timeoutMs != null && timeoutMs > 0L) {
+            client.newBuilder()
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        } else {
+            client
+        }
         try {
-            client.newCall(builder.build()).execute().use { res ->
+            http.newCall(builder.build()).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
                 val parsed = raw.takeIf { it.isNotBlank() }?.let(::parseListenStateResponse)
                 when {
