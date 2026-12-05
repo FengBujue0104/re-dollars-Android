@@ -101,22 +101,14 @@ class ListenRepository @Inject constructor(
     }
 
     /**
-     * The official YouTube IFrame is only allowed while a visible host exists
-     * (mini bar shown, or the listen sheet open). Call this when the sheet opens
-     * or closes so a hidden bar cannot keep a background IFrame playing.
+     * The sheet no longer hosts the player (YouTube is audio-only now), so this
+     * only re-applies local playback when the sheet opens or closes.
      */
     fun setListenSheetOpen(open: Boolean) {
         if (listenSheetOpen == open) return
         listenSheetOpen = open
         if (_state.value.listening) applyLocalPlayback(_state.value)
-        else if (!youtubeHostVisible()) youtube.unload()
     }
-
-    private fun youtubeHostVisible(): Boolean =
-        ListenYoutubePolicy.youtubeHostVisible(
-            showMiniBar = displaySettings.prefs.value.showListenMiniBar,
-            listenSheetOpen = listenSheetOpen,
-        )
 
     fun setAuthToken(token: String?) {
         authToken = token
@@ -344,7 +336,6 @@ class ListenRepository @Inject constructor(
             listening = true,
             isYoutube = track?.isYoutube == true,
             videoId = videoId,
-            visibleHost = youtubeHostVisible(),
         )
         if (createYoutube && videoId != null) {
             // Official IFrame only: never extract a stream or play YouTube on ExoPlayer.
@@ -383,7 +374,6 @@ class ListenRepository @Inject constructor(
                         listening = true,
                         isYoutube = track?.isYoutube == true,
                         videoId = videoId,
-                        visibleHost = youtubeHostVisible(),
                     )
                     if (createYoutube) {
                         youtube.syncTo(position)

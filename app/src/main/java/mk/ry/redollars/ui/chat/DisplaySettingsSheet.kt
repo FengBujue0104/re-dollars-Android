@@ -85,15 +85,15 @@ fun DisplaySettingsSheet(
                 onSelect = { v -> onChange { it.copy(bubuScale = v) } },
             )
             SwitchRow(
-                title = "油管视频播放",
-                caption = "打开后，一起听里的 YouTube 曲目会用官方播放器在可见画面中同步播放（画面不小于 200×200 像素）。关闭时只显示进度，仍可打开 YouTube 链接。默认关闭。",
+                title = "YouTube 播放（只放声音）",
+                caption = "打开后，一起听里的 YouTube 曲目用官方播放器放声音并对时，App 内不显示视频画面。关闭时 YouTube 曲目不出声，仍可打开 YouTube 链接。默认关闭。",
                 checked = prefs.youtubeVideoPlayback,
                 onChecked = { v -> onChange { it.copy(youtubeVideoPlayback = v) } },
             )
             YoutubeLoginRow()
             SwitchRow(
                 title = "显示一起听顶栏",
-                caption = "关闭后隐藏聊天标题栏下方的一起听迷你条。可在本页重新打开。隐藏时网易云/上传可继续后台收听；若正在用官方播放器播 YouTube，会同时停止并卸载播放器（不能藏着画面只出声）。默认显示。",
+                caption = "关闭后隐藏聊天标题栏下方的一起听迷你条，可在本页重新打开。隐藏后网易云/上传和 YouTube 都继续出声。默认显示。",
                 checked = prefs.showListenMiniBar,
                 onChecked = { v -> onChange { it.copy(showListenMiniBar = v) } },
             )

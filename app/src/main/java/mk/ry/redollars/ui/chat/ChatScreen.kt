@@ -68,7 +68,7 @@ import mk.ry.redollars.net.WsUser
 import mk.ry.redollars.listen.ListenYoutubePolicy
 import mk.ry.redollars.ui.listen.ListenMiniBar
 import mk.ry.redollars.ui.listen.ListenSheet
-import mk.ry.redollars.ui.listen.ListenYoutubePlayer
+import mk.ry.redollars.ui.listen.ListenYoutubeAudioHost
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -139,22 +139,20 @@ fun ChatScreen(
                         onHide = { vm.updateDisplayPrefs { it.copy(showListenMiniBar = false) } },
                     )
                 }
-                // Host the official IFrame under the mini bar when the bar is
-                // shown and the listen sheet is closed. A hidden bar must not
-                // keep a YouTube IFrame playing off-screen.
+                // Audio-only YouTube: the official player lives in an invisible
+                // 1 dp sliver in the top bar, so it keeps playing while the bar is
+                // hidden and while the listen sheet opens and closes. No picture.
                 val youtubeVideoId = listenState.current?.let { ListenYoutubePolicy.videoId(it) }
-                val showYoutubeHere = ListenYoutubePolicy.shouldCreatePlayer(
+                val showYoutubeHost = ListenYoutubePolicy.shouldCreatePlayer(
                     settingEnabled = displayPrefs.youtubeVideoPlayback,
                     listening = listenState.listening,
                     isYoutube = listenState.youtubeCurrent,
                     videoId = youtubeVideoId,
-                    visibleHost = displayPrefs.showListenMiniBar && !showListen,
                 )
-                if (showYoutubeHere) {
-                    ListenYoutubePlayer(
+                if (showYoutubeHost) {
+                    ListenYoutubeAudioHost(
                         controller = vm.youtubePlayer,
                         allowedToCreate = true,
-                        watchUrl = listenState.current?.playUrl,
                     )
                 }
             }
@@ -262,7 +260,6 @@ fun ChatScreen(
             onDismissError = vm::dismissListenMessage,
             onDismiss = { showListen = false },
             youtubeEnabled = displayPrefs.youtubeVideoPlayback,
-            youtubeController = vm.youtubePlayer,
         )
     }
 

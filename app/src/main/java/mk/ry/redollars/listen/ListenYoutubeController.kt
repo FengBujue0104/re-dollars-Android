@@ -2,7 +2,6 @@ package mk.ry.redollars.listen
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
@@ -31,7 +30,9 @@ data class ListenYoutubeUi(
 /**
  * Owns at most one official YouTube IFrame (system WebView + IFrame Player API).
  * The WebView is created only when [ListenYoutubePolicy.shouldCreatePlayer] is
- * true, and autoplay is delayed until the view is on screen and large enough.
+ * true. It is an audio source for listen-together: the host is a 1 dp sliver, no
+ * picture is shown, and playback starts as soon as the player is ready while the
+ * app is on screen.
  */
 @Singleton
 class ListenYoutubeController @Inject constructor(
@@ -46,6 +47,8 @@ class ListenYoutubeController @Inject constructor(
     private var playerReady: Boolean = false
     private var buffering: Boolean = false
     private var playerState: Int = ListenYoutubePolicy.YT_STATE_UNSTARTED
+    /** App is on screen (ON_START..ON_STOP). The sound is paused while this is false. */
+    private var hostForeground: Boolean = true
     /** First alignment (seek to the room clock) done for the loaded video. */
     private var aligned: Boolean = false
     private var lastSeekAtMs: Long = 0L
@@ -66,12 +69,6 @@ class ListenYoutubeController @Inject constructor(
         // so it picks up (or drops) the shared WebView cookies.
         ListenYoutubeAuth.refresh()
         ListenYoutubeAuth.addListener { main.post { reloadForAuthChange() } }
-    }
-
-    /** Fixed render strategy A: software layer + opaque black, to avoid GPU overlay black screens. */
-    private fun applySoftwareLayer(view: WebView) {
-        view.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
-        view.setBackgroundColor(android.graphics.Color.BLACK)
     }
 
     private fun reloadForAuthChange() {
@@ -95,7 +92,7 @@ class ListenYoutubeController @Inject constructor(
                 } else if (playerReady) {
                     // Same video already loaded: never seek here; the periodic
                     // sync decides (and only seeks on a large drift).
-                    maybePlayIfVisible()
+                    maybeStartPlayback()
                 }
             }
         }
@@ -205,7 +202,7 @@ class ListenYoutubeController @Inject constructor(
             }
             webChromeClient = WebChromeClient()
         }
-        applySoftwareLayer(view)
+        view.setBackgroundColor(android.graphics.Color.BLACK)
         if (mk.ry.redollars.BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         webView = view
         watchVisibility(view)
@@ -235,28 +232,30 @@ class ListenYoutubeController @Inject constructor(
     fun onHostVisibilityChanged() {
         main.post {
             visibilityDebounce?.let { main.removeCallbacks(it) }
-            val r = Runnable { maybePlayIfVisible() }
+            val r = Runnable { maybeStartPlayback() }
             visibilityDebounce = r
             main.postDelayed(r, 300L)
         }
     }
 
-    /** App went to the background / lost the screen: stop the picture AND the sound. */
+    /** App went to the background / lost the screen: stop the sound. */
     fun onHostStopped() {
         main.post {
+            hostForeground = false
             js("player.pauseVideo && player.pauseVideo();")
             webView?.onPause()
         }
     }
 
-    /** App is back on screen: resume the WebView, force a repaint, and play again if visible. */
+    /** App is back on screen: resume the WebView and play again. */
     fun onHostStarted() {
         main.post {
+            hostForeground = true
             val view = webView ?: return@post
             view.onResume()
             view.requestLayout()
             view.invalidate()
-            maybePlayIfVisible()
+            maybeStartPlayback()
         }
     }
 
@@ -290,14 +289,21 @@ class ListenYoutubeController @Inject constructor(
         )
     }
 
-    private fun maybePlayIfVisible() {
+    /**
+     * Start (or keep) the sound once the official player is ready. The host is a
+     * 1 dp sliver, so there is no viewport to check any more: audio-only playback
+     * only waits for the player to be ready and for the app to be on screen.
+     */
+    private fun maybeStartPlayback() {
         val view = webView ?: return
         if (!playerReady || wantedId == null) return
-        val (width, height, fraction) = visibility(view)
-        if (!ListenYoutubePolicy.canAutoplay(fraction, width, height)) {
+        if (!hostForeground) {
+            // Backgrounded: no sound. A later ON_START starts it again.
             js("player.pauseVideo && player.pauseVideo();")
             return
         }
+        // Not laid out yet: do nothing and let the next layout callback retry.
+        if (!view.isShown) return
         if (!aligned) {
             // One-time alignment to the room clock, then play. Later calls never seek.
             aligned = true
@@ -315,24 +321,15 @@ class ListenYoutubeController @Inject constructor(
         }
     }
 
-    private fun visibility(view: WebView): Triple<Int, Int, Float> {
-        val rect = Rect()
-        val shown = view.isShown && view.getGlobalVisibleRect(rect)
-        val visW = if (shown) rect.width() else 0
-        val visH = if (shown) rect.height() else 0
-        val fraction = ListenYoutubePolicy.visibleFraction(view.width, view.height, visW, visH)
-        return Triple(view.width, view.height, fraction)
-    }
-
     private fun watchVisibility(view: WebView) {
         val listener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
-            maybePlayIfVisible()
+            maybeStartPlayback()
         }
         visibilityWatcher = {
             view.viewTreeObserver.removeOnGlobalLayoutListener(listener)
         }
         view.viewTreeObserver.addOnGlobalLayoutListener(listener)
-        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> maybePlayIfVisible() }
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> maybeStartPlayback() }
     }
 
     private fun js(code: String) {
@@ -380,10 +377,10 @@ class ListenYoutubeController @Inject constructor(
             main.post {
                 playerReady = true
                 _ui.update { it.copy(prepared = true) }
-                // Fixed 1x; a modest quality is plenty for a ~220dp player and is
-                // easier on the decoder. YouTube may ignore the hint (diagnostics show the result).
+                // Fixed 1x; only the sound is used, so a modest quality keeps the
+                // decoder cheap. YouTube may ignore the hint.
                 applyLowestQuality(initial = true)
-                maybePlayIfVisible()
+                maybeStartPlayback()
             }
         }
 

@@ -5,13 +5,21 @@ import mk.ry.redollars.net.ListenTrackDto
 
 /**
  * Decision helpers for official YouTube IFrame playback in listen-together.
- * No stream extraction, no hidden/1px/off-screen/opacity-0 player: the
- * [shouldCreatePlayer] gate is the only way a WebView is created, and
- * [canAutoplay] enforces a 200×200 px viewport that is more than half on screen.
+ *
+ * Playback is audio-only: the official embed is still the untouched official
+ * player (identity = this app's `Referer`), but the app never shows its picture,
+ * so the host is a 1 dp sliver ([AUDIO_HOST_SIDE_DP]) instead of a 200×200
+ * window. [shouldCreatePlayer] is the only way a playback WebView is created.
+ *
+ * [minSideDp] / [canAutoplay] / [visibleFraction] belong to the queue duration
+ * meter, which still needs a visibly on-screen ≥200×200 embed because it reads
+ * `getDuration()` from the official player.
  */
 object ListenYoutubePolicy {
     const val MIN_VIEWPORT_PX = 200
     const val MIN_VISIBLE_FRACTION = 0.5f
+    /** Side of the invisible audio host in dp. No picture is shown. */
+    const val AUDIO_HOST_SIDE_DP = 1f
     /** HTTPS origin used as the IFrame `origin` and WebView base URL / Referer: this app's own id. */
     val IFRAME_ORIGIN: String get() = ListenYoutubeEmbed.appOrigin
     const val MEASURE_TIMEOUT_MS = 20_000L
@@ -144,24 +152,17 @@ object ListenYoutubePolicy {
     }
 
     /**
-     * The IFrame WebView must not be created unless the user opted in, is in
-     * the listen-together room, and the current track is a resolvable YouTube id.
+     * The playback WebView may exist only when the user opted in, is in the
+     * listen-together room, and the current track is a resolvable YouTube id.
+     * It no longer depends on the mini bar or the sheet: the sound must keep
+     * going while the bar is hidden and while the sheet opens or closes.
      */
-    /**
-     * The official IFrame may exist only when a visible host is on screen:
-     * the listen mini bar, or the open listen sheet. Hiding the bar with the
-     * sheet closed must not leave a hidden player that still makes sound.
-     */
-    fun youtubeHostVisible(showMiniBar: Boolean, listenSheetOpen: Boolean): Boolean =
-        showMiniBar || listenSheetOpen
-
     fun shouldCreatePlayer(
         settingEnabled: Boolean,
         listening: Boolean,
         isYoutube: Boolean,
         videoId: String?,
-        visibleHost: Boolean,
-    ): Boolean = settingEnabled && listening && isYoutube && !videoId.isNullOrBlank() && visibleHost
+    ): Boolean = settingEnabled && listening && isYoutube && !videoId.isNullOrBlank()
 
     /**
      * Smallest side length in dp that is still at least [MIN_VIEWPORT_PX] pixels

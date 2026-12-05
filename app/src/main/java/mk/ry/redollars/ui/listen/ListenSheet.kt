@@ -63,7 +63,6 @@ import kotlinx.coroutines.launch
 import mk.ry.redollars.listen.ListenBilibiliPolicy
 import mk.ry.redollars.listen.ListenPlaybackPolicy
 import mk.ry.redollars.listen.ListenUiState
-import mk.ry.redollars.listen.ListenYoutubeController
 import mk.ry.redollars.listen.ListenYoutubePolicy
 import mk.ry.redollars.net.LISTEN_WHEN_END
 import mk.ry.redollars.net.LISTEN_WHEN_NEXT
@@ -159,7 +158,6 @@ fun ListenSheet(
     onDismissError: () -> Unit,
     onDismiss: () -> Unit,
     youtubeEnabled: Boolean = false,
-    youtubeController: ListenYoutubeController? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -253,47 +251,28 @@ fun ListenSheet(
                     )
                 }
                 if (track.isYoutube) {
-                    Spacer(Modifier.height(8.dp))
-                    val videoId = ListenYoutubePolicy.videoId(track)
-                    val host = youtubeController
-                    val showPlayer = host != null &&
-                        ListenYoutubePolicy.shouldCreatePlayer(
-                            settingEnabled = youtubeEnabled,
-                            listening = state.listening,
-                            isYoutube = true,
-                            videoId = videoId,
-                            visibleHost = true,
-                        )
-                    if (showPlayer && host != null) {
-                        ListenYoutubePlayer(
-                            controller = host,
-                            allowedToCreate = true,
-                            watchUrl = track.playUrl.takeIf { it.startsWith("http") },
-                        )
-                    } else {
-                        val copy = when {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = when {
                             !youtubeEnabled ->
-                                "未打开「油管视频播放」时，YouTube 曲目只显示进度，不会在 App 内加载播放器。可在界面设置中打开该开关，或点下面的链接在 YouTube 打开。"
+                                "未打开「YouTube 播放」时，YouTube 曲目不会在 App 内出声。可在界面设置中打开该开关，或点下面的链接在 YouTube 打开。"
                             !state.listening ->
-                                "已打开「油管视频播放」。点击「开始同步收听」后会显示官方可见播放器并对时。也可直接打开 YouTube 链接。"
+                                "点「开始同步收听」后，用官方播放器放声音并对时。也可直接打开 YouTube 链接。"
                             else ->
-                                "暂时无法在 App 内播放这个 YouTube 视频。队列和进度仍会跟随全站，也可打开 YouTube 链接。"
-                        }
-                        Text(
-                            text = copy,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(
-                            onClick = {
-                                val url = track.playUrl.takeIf { it.startsWith("http") } ?: return@TextButton
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            },
-                        ) {
-                            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("在 YouTube 打开")
-                        }
+                                "YouTube 曲目用官方播放器放声音并对时，App 内不显示视频画面。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = {
+                            val url = track.playUrl.takeIf { it.startsWith("http") } ?: return@TextButton
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        },
+                    ) {
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("在 YouTube 打开")
                     }
                 }
                 if (track.isBilibili) {

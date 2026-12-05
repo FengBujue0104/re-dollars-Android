@@ -1,12 +1,8 @@
 package mk.ry.redollars.ui.listen
 
 import android.content.Intent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -17,10 +13,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -31,51 +24,49 @@ import mk.ry.redollars.listen.ListenYoutubeController
 import mk.ry.redollars.listen.ListenYoutubePolicy
 
 /**
- * Visible official YouTube IFrame host. Never composed when the setting is off
- * or the user is not listening — the WebView is not created in those cases.
- * The player is a fixed 200×200 dp window (at least 200×200 px), fully opaque
- * and on screen. Controls and diagnostics live elsewhere (interface settings).
+ * Audio-only host for the official YouTube IFrame.
+ *
+ * Listen-together uses the official embed as the sound source only. The WebView
+ * is laid out as a 1 dp sliver: it takes no space, shows nothing and cannot be
+ * tapped. The page inside it keeps a fixed 640×360 CSS px player
+ * ([mk.ry.redollars.listen.ListenYoutubeEmbed]), so the official player still
+ * believes it is full size. The only visible part is a one-line error when the
+ * embed refuses to play.
+ *
+ * Never composed when the setting is off or the user is not listening — the
+ * WebView is not created in those cases.
  */
 @Composable
-fun ListenYoutubePlayer(
+fun ListenYoutubeAudioHost(
     controller: ListenYoutubeController,
     allowedToCreate: Boolean,
-    watchUrl: String?,
     modifier: Modifier = Modifier,
 ) {
     if (!allowedToCreate) return
     val ui by controller.ui.collectAsState()
-    val minSide = ListenYoutubePolicy.minSideDp(LocalDensity.current.density).dp
 
-    Column(modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .size(minSide)
-                .background(Color.Black)
-                .onGloballyPositioned { controller.onHostVisibilityChanged() },
-        ) {
-            AndroidView(
-                factory = { ctx ->
-                    check(allowedToCreate) { "YouTube IFrame must not be created when the setting is off" }
-                    controller.obtainWebView(ctx, allowedToCreate = true)
-                        ?: error("YouTube IFrame was not created")
-                },
-                modifier = Modifier.fillMaxSize(),
-                update = { controller.onHostVisibilityChanged() },
-                onRelease = { controller.onDetached(it) },
-            )
-        }
+    Column(modifier) {
+        AndroidView(
+            factory = { ctx ->
+                check(allowedToCreate) { "YouTube IFrame must not be created when the setting is off" }
+                controller.obtainWebView(ctx, allowedToCreate = true)
+                    ?: error("YouTube IFrame was not created")
+            },
+            modifier = Modifier.size(ListenYoutubePolicy.AUDIO_HOST_SIDE_DP.dp),
+            update = { controller.onHostVisibilityChanged() },
+            onRelease = { controller.onDetached(it) },
+        )
         ui.error?.let { message ->
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(start = 0.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                modifier = Modifier.padding(start = 0.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
             )
         }
     }
-    // No background playback: pause the picture and sound when the app leaves the
-    // screen, and repaint + resume on return.
+    // No background playback: pause the sound when the app leaves the screen and
+    // resume on return.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->

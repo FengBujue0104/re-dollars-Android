@@ -39,8 +39,13 @@ object ListenYoutubeEmbed {
      * Page whose `<iframe>` is the official embed (loaded by the IFrame API via
      * `new YT.Player(<existing iframe>)`). The meta tag and the `referrerpolicy`
      * attribute keep the browser from suppressing the Referer; the iframe is
-     * visible and fills the WebView (never hidden, 1px, off-screen or
+     * always a full-size, opaque player (never hidden, 1px, off-screen or
      * transparent). JS bridge object name is `Redollars`.
+     *
+     * In PLAYBACK mode the page box is a fixed 640×360 CSS px independent of the
+     * WebView: the host is a 1 dp sliver (audio only), but the official player
+     * must still believe it is full size. MEASURE mode fills the visible 200×200
+     * probe instead.
      */
     fun html(
         videoId: String,
@@ -49,6 +54,7 @@ object ListenYoutubeEmbed {
         transparent: Boolean = false,
     ): String {
         val bg = if (transparent) "transparent" else "#000"
+        val box = if (mode == Mode.PLAYBACK) "width:640px;height:360px;" else "width:100%;height:100%;"
         val src = embedSrc(videoId, origin)
         val stateHook = if (mode == Mode.PLAYBACK) {
             "onStateChange: function(e) { Redollars.onState(e.data); },"
@@ -76,7 +82,7 @@ object ListenYoutubeEmbed {
               <meta name="referrer" content="strict-origin-when-cross-origin"/>
               <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"/>
               <style>
-                html,body{margin:0;padding:0;width:100%;height:100%;background:$bg;overflow:hidden;}
+                html,body{margin:0;padding:0;$box background:$bg;overflow:hidden;}
                 #player{border:0;width:100%;height:100%;display:block;}
               </style>
             </head>

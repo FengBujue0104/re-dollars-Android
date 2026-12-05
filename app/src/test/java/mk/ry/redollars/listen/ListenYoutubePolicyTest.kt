@@ -21,7 +21,7 @@ class ListenYoutubePolicyTest {
                 listening = true,
                 isYoutube = true,
                 videoId = id,
-                visibleHost = true,),
+            ),
         )
         assertFalse(
             ListenYoutubePolicy.shouldCreatePlayer(
@@ -29,7 +29,7 @@ class ListenYoutubePolicyTest {
                 listening = false,
                 isYoutube = true,
                 videoId = id,
-                visibleHost = true,),
+            ),
         )
     }
 
@@ -41,55 +41,36 @@ class ListenYoutubePolicyTest {
                 listening = true,
                 isYoutube = true,
                 videoId = id,
-                visibleHost = true,),
+            ),
         )
         assertFalse(
             "not listening: do not load the IFrame",
-            ListenYoutubePolicy.shouldCreatePlayer(true, listening = false, isYoutube = true, videoId = id, visibleHost = true),
+            ListenYoutubePolicy.shouldCreatePlayer(true, listening = false, isYoutube = true, videoId = id),
         )
         assertFalse(
-            ListenYoutubePolicy.shouldCreatePlayer(true, listening = true, isYoutube = false, videoId = id, visibleHost = true),
+            ListenYoutubePolicy.shouldCreatePlayer(true, listening = true, isYoutube = false, videoId = id),
         )
         assertFalse(
-            ListenYoutubePolicy.shouldCreatePlayer(true, listening = true, isYoutube = true, videoId = null, visibleHost = true),
+            ListenYoutubePolicy.shouldCreatePlayer(true, listening = true, isYoutube = true, videoId = null),
         )
         assertFalse(
-            ListenYoutubePolicy.shouldCreatePlayer(true, listening = true, isYoutube = true, videoId = "  ", visibleHost = true),
+            ListenYoutubePolicy.shouldCreatePlayer(true, listening = true, isYoutube = true, videoId = "  "),
         )
     }
 
     @Test
-    fun hiddenMiniBarWithoutSheetDoesNotCreateAPlayer() {
-        assertFalse(
-            ListenYoutubePolicy.youtubeHostVisible(showMiniBar = false, listenSheetOpen = false),
-        )
-        assertFalse(
-            "hiding the top bar must not leave a hidden YouTube player that still plays audio",
-            ListenYoutubePolicy.shouldCreatePlayer(
-                settingEnabled = true,
-                listening = true,
-                isYoutube = true,
-                videoId = id,
-                visibleHost = false,
-            ),
-        )
-    }
-
-    @Test
-    fun hiddenMiniBarCanShowPlayerInTheOpenSheet() {
-        assertTrue(
-            ListenYoutubePolicy.youtubeHostVisible(showMiniBar = false, listenSheetOpen = true),
-        )
-        assertTrue(ListenYoutubePolicy.youtubeHostVisible(showMiniBar = true, listenSheetOpen = false))
+    fun audioOnlyPlayerDoesNotDependOnAMiniBarOrSheet() {
+        // 只放音频后，播放器不再挂在可见区域上：隐藏顶栏、开关面板都不能让它停止或重建。
         assertTrue(
             ListenYoutubePolicy.shouldCreatePlayer(
                 settingEnabled = true,
                 listening = true,
                 isYoutube = true,
                 videoId = id,
-                visibleHost = true,
             ),
         )
+        // 1 dp 的宿主：没有 200×200 的画面，所以播放不再受可见比例约束。
+        assertTrue(ListenYoutubePolicy.AUDIO_HOST_SIDE_DP <= 1f)
     }
 
     @Test
@@ -128,7 +109,7 @@ class ListenYoutubePolicyTest {
     }
 
     @Test
-    fun autoplayRequiresMostOfALargeEnoughViewportOnScreen() {
+    fun durationMeterAutoplayNeedsALargeEnoughViewportOnScreen() {
         assertFalse("too small", ListenYoutubePolicy.canAutoplay(1f, 199, 200))
         assertFalse("not more than half visible", ListenYoutubePolicy.canAutoplay(0.5f, 200, 200))
         assertFalse(ListenYoutubePolicy.canAutoplay(0.4f, 400, 300))
@@ -202,10 +183,14 @@ class ListenYoutubePolicyTest {
             assertFalse("embed page must not hide the player: $bad", html.replace(" ", "").contains(bad.replace(" ", "")))
         }
         assertTrue(html.contains("width:100%;height:100%"))
+        // Audio-only host: the page box stays a full-size player even though the
+        // WebView is a 1 dp sliver, so the official player is never told it shrank.
+        assertTrue(html.contains("width:640px;height:360px;"))
         // the measure page only reads the duration; it never starts playback
         val measure = ListenYoutubeEmbed.html(id, ListenYoutubeEmbed.Mode.MEASURE, "https://mk.ry.redollars")
         assertFalse(measure.contains("playVideo"))
         assertTrue(measure.contains("getDuration"))
+        assertFalse("the probe fills the visible 200×200 host", measure.contains("width:640px"))
         assertTrue(html.contains("onStateChange"))
         assertFalse(measure.contains("onStateChange"))
     }
@@ -373,7 +358,7 @@ class ListenYoutubePolicyTest {
     }
 
     @Test
-    fun playerViewportIsAtLeast200Px() {
+    fun durationMeterViewportIsAtLeast200Px() {
         for (density in listOf(0.75f, 1f, 2.625f, 3f)) {
             val px = ListenYoutubePolicy.minSideDp(density) * density
             assertTrue("density $density", px >= 200f)

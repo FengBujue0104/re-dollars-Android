@@ -29,7 +29,8 @@ data class DisplayPrefs(
     val showQuickReactions: Boolean = true,
     /** Side length multiplier for the musume/blake dynamic emojis. */
     val bubuScale: BubuScale = BubuScale.SMALL,
-    /** Official YouTube IFrame in listen-together. Default off: no autoplay without opt-in. */
+    /** Official YouTube IFrame as the sound source in listen-together (audio only,
+     *  no picture). Default off: no autoplay without opt-in. */
     val youtubeVideoPlayback: Boolean = false,
     /** Listen-together mini bar under the chat title bar. Default shown. */
     val showListenMiniBar: Boolean = true,

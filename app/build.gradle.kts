@@ -24,8 +24,8 @@ android {
         applicationId = "mk.ry.redollars"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.6.9"
+        versionCode = 22
+        versionName = "1.7.0"
     }
 
     signingConfigs {
