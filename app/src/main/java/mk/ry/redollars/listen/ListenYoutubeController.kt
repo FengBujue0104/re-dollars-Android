@@ -315,6 +315,7 @@ class ListenYoutubeController @Inject constructor(
         }
         // Not laid out yet: do nothing and let the next layout callback retry.
         if (!view.isShown) return
+        val firstAlign = !aligned
         if (!aligned) {
             // One-time alignment to the room clock, then play. Later calls never seek.
             aligned = true
@@ -328,6 +329,16 @@ class ListenYoutubeController @Inject constructor(
             now - lastPlayCallAtMs > 1_500L
         ) {
             lastPlayCallAtMs = now
+            if (!firstAlign && now - lastSeekAtMs > 5_000L && (
+                    state == ListenYoutubePolicy.YT_STATE_UNSTARTED ||
+                        state == ListenYoutubePolicy.YT_STATE_CUED ||
+                        state == ListenYoutubePolicy.YT_STATE_ENDED
+                    )
+            ) {
+                // (Re)starting from a cued/unstarted/ended player begins at 0: put it at
+                // the room position first so the intro is never replayed mid-song.
+                ListenYoutubePolicy.initialSeekMs(targetPositionMs)?.let { seekTo(it) }
+            }
             js("player.playVideo && player.playVideo();")
         }
     }

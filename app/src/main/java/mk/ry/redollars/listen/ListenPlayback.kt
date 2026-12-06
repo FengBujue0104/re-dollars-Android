@@ -54,6 +54,11 @@ class ListenPlayback @Inject constructor(
     private var recoverAttempts: Int = 0
     private var lastRecoverAtMs: Long = 0L
     private var recoverRunnable: Runnable? = null
+    /** True once the current load has actually produced sound (isPlaying seen). */
+    private var audibleThisLoad: Boolean = false
+    /** A re-prepare of a track the room is already deep into: stay paused until seeked to the room clock. */
+    private var pendingAlign: Boolean = false
+    private var pendingAlignSinceMs: Long = 0L
 
     @get:OptIn(UnstableApi::class)
     val player: ExoPlayer
@@ -101,7 +106,12 @@ class ListenPlayback @Inject constructor(
                             recoverAttempts = 0
                             recoverRunnable?.let { main.removeCallbacks(it) }
                             recoverRunnable = null
+                            if (pendingAlign) alignAndPlay()
                         }
+                    }
+
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        if (isPlaying) audibleThisLoad = true
                     }
                 })
             }
@@ -125,13 +135,18 @@ class ListenPlayback @Inject constructor(
             val exo = player
             noteAnchor(positionMs)
             val state = exo.playbackState
-            val urlChanged = currentUrl != null && currentUrl != url
+            val urlChanged = currentUrl != null &&
+                !ListenPlaybackPolicy.isSameStream(currentUrl, url)
             val reload = ListenPlaybackPolicy.shouldReloadMedia(
                 hasLoadedItem = exo.mediaItemCount > 0,
                 playingTrackId = currentTrackId,
                 incomingTrackId = track.id,
                 urlChanged = urlChanged,
-                playerStuck = state == Player.STATE_IDLE || state == Player.STATE_BUFFERING,
+                playerStuck = ListenPlaybackPolicy.isPlayerStuck(
+                    state == Player.STATE_IDLE,
+                    state == Player.STATE_BUFFERING,
+                    audibleThisLoad,
+                ),
             )
             val sameSession = ListenPlaybackPolicy.isSamePlaySession(
                 playingTrackId = currentTrackId,
@@ -161,7 +176,9 @@ class ListenPlayback @Inject constructor(
                     .setMediaMetadata(metadata)
                     .build()
                 currentItem = item
-                loadItem(exo, item, positionMs)
+                // Same track again (URL swap) means the room is already past the intro:
+                // never let it be heard from 0.
+                loadItem(exo, item, positionMs, holdUntilAligned = sameTrack)
             } else {
                 currentUrl = url
                 currentTrackId = track.id
@@ -182,8 +199,19 @@ class ListenPlayback @Inject constructor(
     private fun anchoredTargetMs(): Long =
         anchorPositionMs + (android.os.SystemClock.elapsedRealtime() - anchorAtMs).coerceAtLeast(0L)
 
-    private fun loadItem(exo: ExoPlayer, item: MediaItem, positionMs: Long) {
+    private fun loadItem(
+        exo: ExoPlayer,
+        item: MediaItem,
+        positionMs: Long,
+        holdUntilAligned: Boolean = false,
+    ) {
         val startAt = ListenPlaybackPolicy.startPositionMs(positionMs)
+        audibleThisLoad = false
+        // Re-preparing a track the room is already deep into: pause until the
+        // player is READY at the room position, so nothing is ever heard from 0.
+        val hold = holdUntilAligned && startAt > 0L
+        pendingAlign = hold
+        pendingAlignSinceMs = android.os.SystemClock.elapsedRealtime()
         if (startAt <= 0L) {
             // Default start, not a seek-to-0: mid-header MP3 seeks often play silence.
             exo.setMediaItem(item)
@@ -192,6 +220,19 @@ class ListenPlayback @Inject constructor(
         }
         exo.prepare()
         exo.setPlaybackSpeed(ListenPlaybackPolicy.SYNC_SPEED_NORMAL)
+        exo.playWhenReady = !hold
+    }
+
+    /** READY after a held re-prepare: jump to the room clock if we drifted, then play. */
+    private fun alignAndPlay() {
+        pendingAlign = false
+        val exo = playerRef ?: return
+        val target = anchoredTargetMs()
+        if (target > ListenPlaybackPolicy.START_FROM_ZERO_MS &&
+            kotlin.math.abs(exo.currentPosition - target) > ListenPlaybackPolicy.ALIGN_TOLERANCE_MS
+        ) {
+            exo.seekTo(target)
+        }
         exo.playWhenReady = true
     }
 
@@ -219,7 +260,7 @@ class ListenPlayback @Inject constructor(
         recoverAttempts += 1
         lastRecoverAtMs = now
         Log.w("ListenPlayback", "recovering stream, attempt=$recoverAttempts")
-        loadItem(exo, item, anchoredTargetMs())
+        loadItem(exo, item, anchoredTargetMs(), holdUntilAligned = true)
     }
 
     fun syncTo(positionMs: Long) {
@@ -238,9 +279,19 @@ class ListenPlayback @Inject constructor(
             recoverNow()
             return
         }
+        if (pendingAlign) {
+            // Held re-prepare still loading: do not force play; give up holding after a while.
+            val waited = android.os.SystemClock.elapsedRealtime() - pendingAlignSinceMs
+            if (waited < ListenPlaybackPolicy.ALIGN_HOLD_MAX_MS) return
+            alignAndPlay()
+        }
         if (exo.playbackState == Player.STATE_ENDED) {
             val dur = exo.duration
-            if (dur != C.TIME_UNSET && target + ListenPlaybackPolicy.ENDED_EARLY_SLACK_MS < dur) {
+            // target <= opening window would rewind to ~0: a bogus clock, not a truncated file.
+            if (dur != C.TIME_UNSET &&
+                target > ListenPlaybackPolicy.START_FROM_ZERO_MS &&
+                target + ListenPlaybackPolicy.ENDED_EARLY_SLACK_MS < dur
+            ) {
                 exo.seekTo(target)
             }
         }
@@ -259,7 +310,13 @@ class ListenPlayback @Inject constructor(
             ListenPlaybackPolicy.SyncAction.NUDGE -> setSpeedIfNeeded(exo, decision.playbackSpeed)
             ListenPlaybackPolicy.SyncAction.SEEK -> {
                 setSpeedIfNeeded(exo, ListenPlaybackPolicy.SYNC_SPEED_NORMAL)
-                exo.seekTo(target)
+                if (ListenPlaybackPolicy.isSuspiciousRewind(exo.currentPosition, target, forceSeek)) {
+                    // Same play session, clock suddenly says "opening" while we are deep in
+                    // the song: a bad snapshot, not a replay. Never rewind to the intro.
+                    Log.w("ListenPlayback", "ignoring rewind to $target from ${exo.currentPosition}")
+                } else {
+                    exo.seekTo(target)
+                }
             }
         }
         if (!exo.playWhenReady) {
@@ -283,6 +340,8 @@ class ListenPlayback @Inject constructor(
             currentTrackId = null
             currentStartedAtMs = null
             currentItem = null
+            pendingAlign = false
+            audibleThisLoad = false
             recoverAttempts = 0
             recoverRunnable?.let { main.removeCallbacks(it) }
             recoverRunnable = null

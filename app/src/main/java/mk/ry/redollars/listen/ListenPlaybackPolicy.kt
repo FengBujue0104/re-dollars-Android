@@ -1,6 +1,7 @@
 package mk.ry.redollars.listen
 
 import mk.ry.redollars.net.ListenClock
+import mk.ry.redollars.net.ListenPlaybackDto
 import mk.ry.redollars.net.ListenTrackDto
 
 /**
@@ -229,6 +230,62 @@ object ListenPlaybackPolicy {
         // opening). A healthy stream is never interrupted mid-song.
         return urlChanged && playerStuck
     }
+
+    /**
+     * A snapshot of the track we are already playing that lacks the clock
+     * (serverNow / startedAtMs = 0) would make [mk.ry.redollars.net.ListenClock.positionMs]
+     * return 0 — "start of the song". Keep the previous clock for the same track instead.
+     * Returns the snapshot to store and the local time its clock refers to.
+     */
+    fun mergeClock(
+        previous: ListenPlaybackDto?,
+        previousClockLocalAt: Long,
+        incoming: ListenPlaybackDto,
+        nowLocalMs: Long,
+    ): Pair<ListenPlaybackDto, Long> {
+        val sameTrack = previous?.current?.id != null &&
+            previous.current?.id == incoming.current?.id
+        val missingClock = incoming.serverNow <= 0L || incoming.startedAtMs <= 0L
+        if (!sameTrack || !missingClock || previous == null ||
+            previous.serverNow <= 0L || previous.startedAtMs <= 0L
+        ) {
+            return incoming to nowLocalMs
+        }
+        return incoming.copy(
+            startedAtMs = previous.startedAtMs,
+            serverNow = previous.serverNow,
+        ) to previousClockLocalAt
+    }
+
+    /** Held re-prepare: only seek on READY if further than this from the room clock. */
+    const val ALIGN_TOLERANCE_MS = 1_000L
+    /** Held re-prepare: stop waiting for READY after this long and just play. */
+    const val ALIGN_HOLD_MAX_MS = 10_000L
+
+    /**
+     * "Stuck" = nothing audible is lost by swapping the stream: failed/IDLE, or still
+     * buffering the very first load. A re-buffer in the middle of a song that already
+     * made sound is NOT stuck (swapping then replays from the intro).
+     */
+    fun isPlayerStuck(idle: Boolean, buffering: Boolean, audibleThisLoad: Boolean): Boolean =
+        idle || (buffering && !audibleThisLoad)
+
+    /** Same stream ignoring query string / fragment (signatures, cache-busters). */
+    fun isSameStream(a: String?, b: String?): Boolean {
+        if (a == null || b == null) return a == b
+        fun key(u: String) = u.trim().substringBefore('#').substringBefore('?')
+        return key(a) == key(b)
+    }
+
+    /**
+     * A SEEK back into the opening window while the player is far past it, without a
+     * new play session, can only come from a bad clock snapshot (missing serverNow /
+     * startedAt). It would replay the intro, so it must be ignored.
+     */
+    fun isSuspiciousRewind(playerPositionMs: Long, targetPositionMs: Long, newSession: Boolean): Boolean =
+        !newSession &&
+            targetPositionMs <= START_FROM_ZERO_MS &&
+            playerPositionMs > START_FROM_ZERO_MS + OPENING_GRACE_MS
 
     /** Max consecutive re-opens of a stream that failed to load (reset when it reaches READY). */
     const val RECOVER_MAX_ATTEMPTS = 8

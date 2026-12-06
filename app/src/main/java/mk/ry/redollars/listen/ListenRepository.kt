@@ -301,9 +301,15 @@ class ListenRepository @Inject constructor(
         val snapshotAt = System.currentTimeMillis()
         val status = event?.let(::describeEvent)
         _state.update {
+            val (merged, clockAt) = ListenPlaybackPolicy.mergeClock(
+                previous = it.playback,
+                previousClockLocalAt = it.clockLocalAt,
+                incoming = playbackState,
+                nowLocalMs = snapshotAt,
+            )
             it.copy(
-                playback = playbackState,
-                clockLocalAt = snapshotAt,
+                playback = merged,
+                clockLocalAt = clockAt,
                 statusMessage = status ?: it.statusMessage,
             )
         }

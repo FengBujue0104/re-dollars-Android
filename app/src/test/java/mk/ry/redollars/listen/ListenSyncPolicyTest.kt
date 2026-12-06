@@ -227,4 +227,88 @@ class ListenSyncPolicyTest {
         assertTrue(ListenPlaybackPolicy.shouldRecoverPlayback(7, 2_000L))
         assertFalse("gives up after the cap", ListenPlaybackPolicy.shouldRecoverPlayback(ListenPlaybackPolicy.RECOVER_MAX_ATTEMPTS, 60_000L))
     }
+
+    // ---- v1.7.2: never replay the intro of a song that is already audible ----
+
+    @Test
+    fun rebufferingMidSongIsNotStuck() {
+        // A rebuffer after sound was heard must never swap/reload the stream.
+        assertFalse(ListenPlaybackPolicy.isPlayerStuck(idle = false, buffering = true, audibleThisLoad = true))
+        // First load still buffering, nothing heard yet: swapping is harmless.
+        assertTrue(ListenPlaybackPolicy.isPlayerStuck(idle = false, buffering = true, audibleThisLoad = false))
+        // Failed/IDLE is always stuck.
+        assertTrue(ListenPlaybackPolicy.isPlayerStuck(idle = true, buffering = false, audibleThisLoad = true))
+        assertFalse(ListenPlaybackPolicy.isPlayerStuck(idle = false, buffering = false, audibleThisLoad = true))
+    }
+
+    @Test
+    fun audibleRebufferWithChangedUrlDoesNotReload() {
+        val stuck = ListenPlaybackPolicy.isPlayerStuck(false, true, true)
+        assertFalse(
+            ListenPlaybackPolicy.shouldReloadMedia(
+                hasLoadedItem = true, playingTrackId = 9L, incomingTrackId = 9L,
+                urlChanged = true, playerStuck = stuck,
+            ),
+        )
+    }
+
+    @Test
+    fun querySignatureDifferencesAreTheSameStream() {
+        val a = "https://rd.ry.mk/listen-cache/netease-1-abc.mp3"
+        assertTrue(ListenPlaybackPolicy.isSameStream(a, "$a?sign=1&t=2"))
+        assertTrue(ListenPlaybackPolicy.isSameStream("$a?x=1", "$a?x=2#frag"))
+        assertFalse(
+            ListenPlaybackPolicy.isSameStream(a, "https://music.163.com/song/media/outer/url?id=1.mp3"),
+        )
+        assertTrue(ListenPlaybackPolicy.isSameStream(null, null))
+        assertFalse(ListenPlaybackPolicy.isSameStream(a, null))
+    }
+
+    @Test
+    fun rewindToOpeningWhileDeepInSongIsIgnoredUnlessNewSession() {
+        // Bad snapshot says position ~0 while we are 60s in: ignore.
+        assertTrue(ListenPlaybackPolicy.isSuspiciousRewind(60_000, 0, newSession = false))
+        assertTrue(ListenPlaybackPolicy.isSuspiciousRewind(30_000, 2_000, newSession = false))
+        // A genuine replay / new session may restart.
+        assertFalse(ListenPlaybackPolicy.isSuspiciousRewind(60_000, 0, newSession = true))
+        // Still in/near the opening: normal sync.
+        assertFalse(ListenPlaybackPolicy.isSuspiciousRewind(5_000, 1_000, newSession = false))
+        // Mid-song target: normal seek.
+        assertFalse(ListenPlaybackPolicy.isSuspiciousRewind(90_000, 40_000, newSession = false))
+    }
+
+    private fun playback(id: Long?, startedAt: Long, serverNow: Long) =
+        mk.ry.redollars.net.ListenPlaybackDto(
+            current = id?.let {
+                mk.ry.redollars.net.ListenTrackDto(id = it, source = "netease", title = "t")
+            },
+            startedAtMs = startedAt,
+            serverNow = serverNow,
+        )
+
+    @Test
+    fun snapshotWithoutClockKeepsThePreviousClockForTheSameTrack() {
+        val prev = playback(7L, startedAt = 1_000_000L, serverNow = 1_060_000L)
+        val noClock = playback(7L, startedAt = 0L, serverNow = 0L)
+        val (merged, at) = ListenPlaybackPolicy.mergeClock(prev, 5_000L, noClock, nowLocalMs = 9_000L)
+        assertEquals(1_000_000L, merged.startedAtMs)
+        assertEquals(1_060_000L, merged.serverNow)
+        assertEquals("clock still refers to the old local instant", 5_000L, at)
+        // Position stays ~60s instead of collapsing to 0.
+        assertEquals(
+            64_000L,
+            mk.ry.redollars.net.ListenClock.positionMs(merged.startedAtMs, merged.serverNow, at, 9_000L),
+        )
+    }
+
+    @Test
+    fun snapshotWithClockOrNewTrackIsTakenAsIs() {
+        val prev = playback(7L, 1_000_000L, 1_060_000L)
+        val fresh = playback(7L, 1_000_000L, 1_070_000L)
+        assertEquals(9_000L, ListenPlaybackPolicy.mergeClock(prev, 5_000L, fresh, 9_000L).second)
+        val otherTrackNoClock = playback(8L, 0L, 0L)
+        val r = ListenPlaybackPolicy.mergeClock(prev, 5_000L, otherTrackNoClock, 9_000L)
+        assertEquals(0L, r.first.serverNow)
+        assertEquals(9_000L, r.second)
+    }
 }
