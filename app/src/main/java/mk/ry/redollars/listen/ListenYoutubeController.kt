@@ -107,7 +107,18 @@ class ListenYoutubeController @Inject constructor(
         main.post {
             targetPositionMs = positionMs.coerceAtLeast(0L)
             val view = webView ?: return@post
-            if (!playerReady || loadedId == null || !aligned) return@post
+            if (!playerReady || loadedId == null) return@post
+            if (!aligned || playerState == ListenYoutubePolicy.YT_STATE_UNSTARTED ||
+                playerState == ListenYoutubePolicy.YT_STATE_CUED ||
+                playerState == ListenYoutubePolicy.YT_STATE_PAUSED
+            ) {
+                // The first playVideo() can be swallowed while the iframe is still
+                // starting, which leaves the opening silent until a layout pass.
+                // Retry on the 3 s room tick (maybeStartPlayback is itself
+                // rate-limited and only runs while the app is in the foreground).
+                maybeStartPlayback()
+            }
+            if (!aligned) return@post
             view.evaluateJavascript(
                 "(function(){try{return String(player && player.getCurrentTime ? player.getCurrentTime() : -1)}catch(e){return '-1'}})()",
             ) { raw ->

@@ -194,4 +194,37 @@ class ListenSyncPolicyTest {
         )
         assertEquals(SyncAction.SEEK, mid.action)
     }
+
+    @Test
+    fun sameTrackNewUrlOnlyReloadsWhenNothingIsAudibleYet() {
+        // listen-cache URL appears after a failed/buffering first URL: swap it.
+        assertTrue(
+            ListenPlaybackPolicy.shouldReloadMedia(
+                hasLoadedItem = true, playingTrackId = 5L, incomingTrackId = 5L,
+                urlChanged = true, playerStuck = true,
+            ),
+        )
+        // Healthy stream: never interrupt mid-song for a URL change.
+        assertFalse(
+            ListenPlaybackPolicy.shouldReloadMedia(
+                hasLoadedItem = true, playingTrackId = 5L, incomingTrackId = 5L,
+                urlChanged = true, playerStuck = false,
+            ),
+        )
+        // Same URL, stuck player: recovery handles it, not a reload from play().
+        assertFalse(
+            ListenPlaybackPolicy.shouldReloadMedia(
+                hasLoadedItem = true, playingTrackId = 5L, incomingTrackId = 5L,
+                urlChanged = false, playerStuck = true,
+            ),
+        )
+    }
+
+    @Test
+    fun recoveryIsBoundedAndRateLimited() {
+        assertTrue(ListenPlaybackPolicy.shouldRecoverPlayback(0, 10_000L))
+        assertFalse("too soon after the last attempt", ListenPlaybackPolicy.shouldRecoverPlayback(1, 500L))
+        assertTrue(ListenPlaybackPolicy.shouldRecoverPlayback(7, 2_000L))
+        assertFalse("gives up after the cap", ListenPlaybackPolicy.shouldRecoverPlayback(ListenPlaybackPolicy.RECOVER_MAX_ATTEMPTS, 60_000L))
+    }
 }

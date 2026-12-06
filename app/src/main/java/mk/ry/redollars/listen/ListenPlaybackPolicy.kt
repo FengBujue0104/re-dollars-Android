@@ -219,8 +219,23 @@ object ListenPlaybackPolicy {
         hasLoadedItem: Boolean,
         playingTrackId: Long?,
         incomingTrackId: Long,
+        urlChanged: Boolean = false,
+        playerStuck: Boolean = false,
     ): Boolean {
         if (!hasLoadedItem || playingTrackId == null) return true
-        return playingTrackId != incomingTrackId
+        if (playingTrackId != incomingTrackId) return true
+        // Same track, new URL (e.g. listen-cache appeared after the first URL):
+        // only swap when nothing is audible yet (failed load / still buffering the
+        // opening). A healthy stream is never interrupted mid-song.
+        return urlChanged && playerStuck
     }
+
+    /** Max consecutive re-opens of a stream that failed to load (reset when it reaches READY). */
+    const val RECOVER_MAX_ATTEMPTS = 8
+    const val RECOVER_MIN_INTERVAL_MS = 2_000L
+    /** ExoPlayer ENDED this much before the room clock says the track ends = truncated stream. */
+    const val ENDED_EARLY_SLACK_MS = 3_000L
+
+    fun shouldRecoverPlayback(attempts: Int, sinceLastAttemptMs: Long): Boolean =
+        attempts < RECOVER_MAX_ATTEMPTS && sinceLastAttemptMs >= RECOVER_MIN_INTERVAL_MS
 }

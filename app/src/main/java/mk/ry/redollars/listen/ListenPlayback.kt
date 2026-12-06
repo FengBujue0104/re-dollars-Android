@@ -46,6 +46,15 @@ class ListenPlayback @Inject constructor(
     @Volatile private var currentStartedAtMs: Long? = null
     @Volatile private var serviceWanted: Boolean = false
 
+    // Latest room-clock anchor (position at a wall-clock instant), main thread only.
+    // Used to restart a failed stream at where the room is *now*, not where it was.
+    private var anchorPositionMs: Long = 0L
+    private var anchorAtMs: Long = 0L
+    private var currentItem: MediaItem? = null
+    private var recoverAttempts: Int = 0
+    private var lastRecoverAtMs: Long = 0L
+    private var recoverRunnable: Runnable? = null
+
     @get:OptIn(UnstableApi::class)
     val player: ExoPlayer
         get() = playerRef ?: synchronized(this) {
@@ -60,7 +69,7 @@ class ListenPlayback @Inject constructor(
             .setBufferDurationsMs(
                 /* minBufferMs */ 15_000,
                 /* maxBufferMs */ 50_000,
-                /* bufferForPlaybackMs */ 2_500,
+                /* bufferForPlaybackMs */ 1_500,
                 /* bufferForPlaybackAfterRebufferMs */ 5_000,
             )
             .build()
@@ -82,6 +91,17 @@ class ListenPlayback @Inject constructor(
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         Log.w("ListenPlayback", "player error: ${error.errorCodeName}", error)
+                        // A failed first load leaves ExoPlayer in IDLE, which is silent for the
+                        // whole track unless somebody prepares it again.
+                        scheduleRecover(RECOVER_FIRST_DELAY_MS)
+                    }
+
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY) {
+                            recoverAttempts = 0
+                            recoverRunnable?.let { main.removeCallbacks(it) }
+                            recoverRunnable = null
+                        }
                     }
                 })
             }
@@ -103,10 +123,15 @@ class ListenPlayback @Inject constructor(
     fun play(track: ListenTrackDto, url: String, positionMs: Long, startedAtMs: Long) {
         main.post {
             val exo = player
+            noteAnchor(positionMs)
+            val state = exo.playbackState
+            val urlChanged = currentUrl != null && currentUrl != url
             val reload = ListenPlaybackPolicy.shouldReloadMedia(
                 hasLoadedItem = exo.mediaItemCount > 0,
                 playingTrackId = currentTrackId,
                 incomingTrackId = track.id,
+                urlChanged = urlChanged,
+                playerStuck = state == Player.STATE_IDLE || state == Player.STATE_BUFFERING,
             )
             val sameSession = ListenPlaybackPolicy.isSamePlaySession(
                 playingTrackId = currentTrackId,
@@ -115,9 +140,14 @@ class ListenPlayback @Inject constructor(
                 incomingStartedAtMs = startedAtMs,
             )
             if (reload) {
+                val sameTrack = currentTrackId == track.id
                 currentUrl = url
                 currentTrackId = track.id
                 currentStartedAtMs = startedAtMs
+                if (!sameTrack) {
+                    recoverAttempts = 0
+                    lastRecoverAtMs = 0L
+                }
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title.ifBlank { "一起听" })
                     .setArtist(track.artist?.takeIf { it.isNotBlank() } ?: track.addedBy?.nickname)
@@ -130,16 +160,8 @@ class ListenPlayback @Inject constructor(
                     .setUri(url)
                     .setMediaMetadata(metadata)
                     .build()
-                val startAt = ListenPlaybackPolicy.startPositionMs(positionMs)
-                if (startAt <= 0L) {
-                    // Default start, not a seek-to-0: mid-header MP3 seeks often play silence.
-                    exo.setMediaItem(item)
-                } else {
-                    exo.setMediaItem(item, startAt)
-                }
-                exo.prepare()
-                exo.setPlaybackSpeed(ListenPlaybackPolicy.SYNC_SPEED_NORMAL)
-                exo.playWhenReady = true
+                currentItem = item
+                loadItem(exo, item, positionMs)
             } else {
                 currentUrl = url
                 currentTrackId = track.id
@@ -152,6 +174,54 @@ class ListenPlayback @Inject constructor(
         }
     }
 
+    private fun noteAnchor(positionMs: Long) {
+        anchorPositionMs = positionMs.coerceAtLeast(0L)
+        anchorAtMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    private fun anchoredTargetMs(): Long =
+        anchorPositionMs + (android.os.SystemClock.elapsedRealtime() - anchorAtMs).coerceAtLeast(0L)
+
+    private fun loadItem(exo: ExoPlayer, item: MediaItem, positionMs: Long) {
+        val startAt = ListenPlaybackPolicy.startPositionMs(positionMs)
+        if (startAt <= 0L) {
+            // Default start, not a seek-to-0: mid-header MP3 seeks often play silence.
+            exo.setMediaItem(item)
+        } else {
+            exo.setMediaItem(item, startAt)
+        }
+        exo.prepare()
+        exo.setPlaybackSpeed(ListenPlaybackPolicy.SYNC_SPEED_NORMAL)
+        exo.playWhenReady = true
+    }
+
+    /** Re-open the current item at the room's current position (failed load / stuck IDLE). */
+    private fun scheduleRecover(delayMs: Long) {
+        recoverRunnable?.let { main.removeCallbacks(it) }
+        val r = Runnable {
+            recoverRunnable = null
+            recoverNow()
+        }
+        recoverRunnable = r
+        main.postDelayed(r, delayMs)
+    }
+
+    private fun recoverNow() {
+        val exo = playerRef ?: return
+        val item = currentItem ?: return
+        if (currentTrackId == null) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!ListenPlaybackPolicy.shouldRecoverPlayback(
+                attempts = recoverAttempts,
+                sinceLastAttemptMs = now - lastRecoverAtMs,
+            )
+        ) return
+        recoverAttempts += 1
+        lastRecoverAtMs = now
+        Log.w("ListenPlayback", "recovering stream, attempt=$recoverAttempts")
+        loadItem(exo, item, anchoredTargetMs())
+    }
+
     fun syncTo(positionMs: Long) {
         main.post {
             val exo = playerRef ?: return@post
@@ -162,6 +232,18 @@ class ListenPlayback @Inject constructor(
 
     private fun applySync(exo: ExoPlayer, positionMs: Long, forceSeek: Boolean) {
         val target = positionMs.coerceAtLeast(0L)
+        noteAnchor(target)
+        if (exo.playbackState == Player.STATE_IDLE && exo.mediaItemCount > 0) {
+            // Silent forever otherwise: a failed first load never retries by itself.
+            recoverNow()
+            return
+        }
+        if (exo.playbackState == Player.STATE_ENDED) {
+            val dur = exo.duration
+            if (dur != C.TIME_UNSET && target + ListenPlaybackPolicy.ENDED_EARLY_SLACK_MS < dur) {
+                exo.seekTo(target)
+            }
+        }
         val buffering = exo.playbackState == Player.STATE_BUFFERING || exo.isLoading
         // Never blindly force-seek: a new session still goes through decideSync
         // so the opening window cannot be skipped, and buffering is respected.
@@ -200,6 +282,10 @@ class ListenPlayback @Inject constructor(
             currentUrl = null
             currentTrackId = null
             currentStartedAtMs = null
+            currentItem = null
+            recoverAttempts = 0
+            recoverRunnable?.let { main.removeCallbacks(it) }
+            recoverRunnable = null
             playerRef?.setPlaybackSpeed(ListenPlaybackPolicy.SYNC_SPEED_NORMAL)
             playerRef?.stop()
             playerRef?.clearMediaItems()
@@ -212,10 +298,17 @@ class ListenPlayback @Inject constructor(
         main.post {
             playerRef?.release()
             playerRef = null
+            currentItem = null
+            recoverRunnable?.let { main.removeCallbacks(it) }
+            recoverRunnable = null
             currentUrl = null
             currentTrackId = null
             currentStartedAtMs = null
             serviceWanted = false
         }
+    }
+
+    private companion object {
+        const val RECOVER_FIRST_DELAY_MS = 1_000L
     }
 }
