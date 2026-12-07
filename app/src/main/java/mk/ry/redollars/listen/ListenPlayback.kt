@@ -14,9 +14,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import android.util.Log
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -59,6 +61,26 @@ class ListenPlayback @Inject constructor(
     /** A re-prepare of a track the room is already deep into: stay paused until seeked to the room clock. */
     private var pendingAlign: Boolean = false
     private var pendingAlignSinceMs: Long = 0L
+    /** elapsedRealtime when isPlaying last became true, null while not playing. */
+    private var playingSinceMs: Long? = null
+    // No-progress watchdog (main thread).
+    private var lastProgressPositionMs: Long = 0L
+    private var lastProgressAtMs: Long = 0L
+    private var lastSeekAtMs: Long = 0L
+    /** Paused from the notification / headset / lock screen. The sync tick must not undo it. */
+    @Volatile var userPaused: Boolean = false
+        private set
+    /** Lost audio focus (another app took it). Not resumed automatically by the sync tick. */
+    @Volatile private var focusLost: Boolean = false
+    private var sessionPlayerRef: Player? = null
+
+    /**
+     * A direct (client-resolved) stream failed. Return true when the owner handles
+     * it (falls back to another URL); the player then does not retry the same URL.
+     */
+    @Volatile var onDirectStreamError: ((trackId: Long, url: String) -> Boolean)? = null
+    /** User pressed stop on the media notification: leave listen-together. */
+    @Volatile var onUserStop: (() -> Unit)? = null
 
     @get:OptIn(UnstableApi::class)
     val player: ExoPlayer
@@ -66,10 +88,49 @@ class ListenPlayback @Inject constructor(
             playerRef ?: createPlayer().also { playerRef = it }
         }
 
+    /**
+     * What the MediaSession (notification, headset, lock screen) talks to: user
+     * transport is recorded so the 3 s sync tick never overrides a user pause, and
+     * stop leaves the room instead of being silently resumed.
+     */
+    val sessionPlayer: Player
+        get() = sessionPlayerRef ?: object : ForwardingPlayer(player) {
+            override fun play() {
+                userPaused = false
+                focusLost = false
+                super.play()
+            }
+
+            override fun pause() {
+                userPaused = true
+                super.pause()
+            }
+
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                userPaused = !playWhenReady
+                if (playWhenReady) focusLost = false
+                super.setPlayWhenReady(playWhenReady)
+            }
+
+            override fun stop() {
+                val cb = onUserStop
+                if (cb != null) cb() else super.stop()
+            }
+        }.also { sessionPlayerRef = it }
+
     @OptIn(UnstableApi::class)
     private fun createPlayer(): ExoPlayer {
-        val dataSource = OkHttpDataSource.Factory(http)
+        val normal = OkHttpDataSource.Factory(http)
             .setUserAgent(Config.USER_AGENT)
+        val bilibili = OkHttpDataSource.Factory(http)
+            .setUserAgent(BilibiliDirectResolver.BROWSER_UA)
+            .setDefaultRequestProperties(mapOf("Referer" to BilibiliDirectPolicy.REFERER))
+        val dataSource = DataSource.Factory {
+            ListenRoutingDataSource(
+                normal = normal.createDataSource(),
+                bilibili = BoundedRangeDataSource(bilibili.createDataSource()),
+            )
+        }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs */ 15_000,
@@ -89,6 +150,8 @@ class ListenPlayback @Inject constructor(
                 /* handleAudioFocus = */ true,
             )
             .setHandleAudioBecomingNoisy(true)
+            // Keep CPU + Wi-Fi awake while streaming with the screen off.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .also { exo ->
                 exo.playWhenReady = true
@@ -96,6 +159,15 @@ class ListenPlayback @Inject constructor(
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         Log.w("ListenPlayback", "player error: ${error.errorCodeName}", error)
+                        val url = currentUrl
+                        val trackId = currentTrackId
+                        if (url != null && trackId != null &&
+                            BilibiliDirectPolicy.isCdnUrl(url) &&
+                            onDirectStreamError?.invoke(trackId, url) == true
+                        ) {
+                            // Owner switches this track to the server cache right away.
+                            return
+                        }
                         // A failed first load leaves ExoPlayer in IDLE, which is silent for the
                         // whole track unless somebody prepares it again.
                         scheduleRecover(RECOVER_FIRST_DELAY_MS)
@@ -103,7 +175,7 @@ class ListenPlayback @Inject constructor(
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_READY) {
-                            recoverAttempts = 0
+                            // READY is not success: attempts reset only after stable playback.
                             recoverRunnable?.let { main.removeCallbacks(it) }
                             recoverRunnable = null
                             if (pendingAlign) alignAndPlay()
@@ -111,24 +183,66 @@ class ListenPlayback @Inject constructor(
                     }
 
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        if (isPlaying) audibleThisLoad = true
+                        if (isPlaying) {
+                            audibleThisLoad = true
+                            if (playingSinceMs == null) playingSinceMs = android.os.SystemClock.elapsedRealtime()
+                        } else {
+                            playingSinceMs = null
+                        }
+                    }
+
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        if (!playWhenReady &&
+                            (
+                                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+                                )
+                        ) {
+                            // Another app took focus / headphones unplugged: stay paused
+                            // until the user resumes; the sync tick must not fight it.
+                            focusLost = true
+                        }
                     }
                 })
             }
     }
 
-    fun startService() {
-        if (serviceWanted) return
-        serviceWanted = true
+    /**
+     * Android 12+ throws ForegroundServiceStartNotAllowedException when this is
+     * called from the background; never crash for it. Returns whether it is running.
+     */
+    fun startService(): Boolean {
+        if (serviceWanted) return true
         val intent = Intent(context, ListenPlaybackService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
-        else context.startService(intent)
+        return try {
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
+            else context.startService(intent)
+            serviceWanted = true
+            true
+        } catch (e: Exception) {
+            Log.w("ListenPlayback", "cannot start playback service now", e)
+            false
+        }
     }
 
     fun stopService() {
         serviceWanted = false
-        context.stopService(Intent(context, ListenPlaybackService::class.java))
+        runCatching { context.stopService(Intent(context, ListenPlaybackService::class.java)) }
     }
+
+    /** Re-joining (or tapping play in the app) is an explicit "play": clear user pause / focus loss. */
+    fun resumeByUser() {
+        main.post {
+            userPaused = false
+            focusLost = false
+            val exo = playerRef ?: return@post
+            if (exo.mediaItemCount > 0 && !pendingAlign) exo.playWhenReady = true
+        }
+    }
+
+    /** Track id + URL currently loaded (main-thread snapshot, may be slightly stale). */
+    fun loadedTrackId(): Long? = currentTrackId
+    fun loadedUrl(): String? = currentUrl
 
     fun play(track: ListenTrackDto, url: String, positionMs: Long, startedAtMs: Long) {
         main.post {
@@ -162,6 +276,7 @@ class ListenPlayback @Inject constructor(
                 if (!sameTrack) {
                     recoverAttempts = 0
                     lastRecoverAtMs = 0L
+                    lastSeekAtMs = 0L
                 }
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title.ifBlank { "一起听" })
@@ -220,7 +335,19 @@ class ListenPlayback @Inject constructor(
         }
         exo.prepare()
         exo.setPlaybackSpeed(ListenPlaybackPolicy.SYNC_SPEED_NORMAL)
-        exo.playWhenReady = !hold
+        exo.playWhenReady = !hold && ListenPlaybackPolicy.mayAutoResume(userPaused, focusLost)
+        markProgress(startAt)
+    }
+
+    private fun markProgress(positionMs: Long) {
+        lastProgressPositionMs = positionMs
+        lastProgressAtMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    private fun seekTo(exo: ExoPlayer, positionMs: Long) {
+        exo.seekTo(positionMs)
+        lastSeekAtMs = android.os.SystemClock.elapsedRealtime()
+        markProgress(positionMs)
     }
 
     /** READY after a held re-prepare: jump to the room clock if we drifted, then play. */
@@ -231,9 +358,10 @@ class ListenPlayback @Inject constructor(
         if (target > ListenPlaybackPolicy.START_FROM_ZERO_MS &&
             kotlin.math.abs(exo.currentPosition - target) > ListenPlaybackPolicy.ALIGN_TOLERANCE_MS
         ) {
-            exo.seekTo(target)
+            seekTo(exo, target)
         }
-        exo.playWhenReady = true
+        markProgress(exo.currentPosition)
+        if (ListenPlaybackPolicy.mayAutoResume(userPaused, focusLost)) exo.playWhenReady = true
     }
 
     /** Re-open the current item at the room's current position (failed load / stuck IDLE). */
@@ -247,6 +375,7 @@ class ListenPlayback @Inject constructor(
         main.postDelayed(r, delayMs)
     }
 
+    /** Re-open at the room's *current* position (held until aligned: never audible from 0). */
     private fun recoverNow() {
         val exo = playerRef ?: return
         val item = currentItem ?: return
@@ -274,10 +403,39 @@ class ListenPlayback @Inject constructor(
     private fun applySync(exo: ExoPlayer, positionMs: Long, forceSeek: Boolean) {
         val target = positionMs.coerceAtLeast(0L)
         noteAnchor(target)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (ListenPlaybackPolicy.shouldResetRecoverAttempts(playingSinceMs, now)) {
+            recoverAttempts = 0
+        }
         if (exo.playbackState == Player.STATE_IDLE && exo.mediaItemCount > 0) {
             // Silent forever otherwise: a failed first load never retries by itself.
             recoverNow()
             return
+        }
+        // No-progress watchdog: playWhenReady but the position has not moved (endless
+        // BUFFERING, a stalled socket, READY-but-silent). Reload at the room position.
+        val position = exo.currentPosition
+        if (ListenPlaybackPolicy.madeProgress(lastProgressPositionMs, position)) {
+            markProgress(position)
+        } else {
+            val expects = ListenPlaybackPolicy.expectsProgress(
+                hasItem = exo.mediaItemCount > 0,
+                playWhenReady = exo.playWhenReady,
+                userPaused = userPaused,
+                focusLost = focusLost,
+                suppressed = exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+                pendingAlign = pendingAlign,
+                ended = exo.playbackState == Player.STATE_ENDED,
+                idle = exo.playbackState == Player.STATE_IDLE,
+            )
+            if (!expects) {
+                markProgress(position)
+            } else if (ListenPlaybackPolicy.isStalled(true, lastProgressAtMs, now)) {
+                Log.w("ListenPlayback", "watchdog: no progress at $position for ${now - lastProgressAtMs}ms")
+                markProgress(position)
+                recoverNow()
+                return
+            }
         }
         if (pendingAlign) {
             // Held re-prepare still loading: do not force play; give up holding after a while.
@@ -292,7 +450,7 @@ class ListenPlayback @Inject constructor(
                 target > ListenPlaybackPolicy.START_FROM_ZERO_MS &&
                 target + ListenPlaybackPolicy.ENDED_EARLY_SLACK_MS < dur
             ) {
-                exo.seekTo(target)
+                seekTo(exo, target)
             }
         }
         val buffering = exo.playbackState == Player.STATE_BUFFERING || exo.isLoading
@@ -304,6 +462,7 @@ class ListenPlayback @Inject constructor(
             currentSpeed = exo.playbackParameters.speed,
             buffering = buffering,
             preferSeek = forceSeek,
+            sinceLastSeekMs = now - lastSeekAtMs,
         )
         when (decision.action) {
             ListenPlaybackPolicy.SyncAction.HOLD -> setSpeedIfNeeded(exo, decision.playbackSpeed)
@@ -315,13 +474,13 @@ class ListenPlayback @Inject constructor(
                     // the song: a bad snapshot, not a replay. Never rewind to the intro.
                     Log.w("ListenPlayback", "ignoring rewind to $target from ${exo.currentPosition}")
                 } else {
-                    exo.seekTo(target)
+                    seekTo(exo, target)
                 }
             }
         }
-        if (!exo.playWhenReady) {
+        // Only undo a pause we did not ask for; never a user pause or focus loss.
+        if (!exo.playWhenReady && ListenPlaybackPolicy.mayAutoResume(userPaused, focusLost)) {
             exo.playWhenReady = true
-            exo.play()
         }
     }
 
@@ -342,6 +501,8 @@ class ListenPlayback @Inject constructor(
             currentItem = null
             pendingAlign = false
             audibleThisLoad = false
+            playingSinceMs = null
+            focusLost = false
             recoverAttempts = 0
             recoverRunnable?.let { main.removeCallbacks(it) }
             recoverRunnable = null

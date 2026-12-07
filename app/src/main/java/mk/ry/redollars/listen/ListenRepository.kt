@@ -70,6 +70,7 @@ class ListenRepository @Inject constructor(
     private val chatAudio: AudioPlayer,
     private val youtube: ListenYoutubeController,
     private val displaySettings: DisplaySettings,
+    private val bilibili: BilibiliDirectResolver,
 ) {
     private val rest = RestApi(http)
     private val uploads = UploadApi(http)
@@ -90,8 +91,13 @@ class ListenRepository @Inject constructor(
     private var endRefreshFinishedKey: ListenPlaybackPolicy.EndRefreshKey? = null
     private var endRefreshFinishedAtMs: Long = 0L
     @Volatile private var listenSheetOpen: Boolean = false
+    /** B站 direct resolution in flight, keyed by track id (one at a time). */
+    @Volatile private var biliResolveTrackId: Long? = null
+    private var biliResolveJob: Job? = null
 
     init {
+        playback.onUserStop = { scope.launch(kotlinx.coroutines.Dispatchers.Main) { setListening(false) } }
+        playback.onDirectStreamError = { trackId, url -> onDirectStreamFailed(trackId, url) }
         scope.launch {
             displaySettings.prefs.collect {
                 if (_state.value.listening) applyLocalPlayback(_state.value)
@@ -165,7 +171,11 @@ class ListenRepository @Inject constructor(
 
     fun setListening(listening: Boolean) {
         if (_state.value.listening == listening) {
-            if (listening) applyLocalPlayback(_state.value)
+            if (listening) {
+                // Explicit "listen" from the UI also undoes a user pause / focus loss.
+                playback.resumeByUser()
+                applyLocalPlayback(_state.value)
+            }
             return
         }
         _state.update { it.copy(listening = listening, actionError = null) }
@@ -174,6 +184,7 @@ class ListenRepository @Inject constructor(
             socket?.setKeepAlive(true)
             socket?.setListenJoined(true)
             chatAudio.stop()
+            playback.resumeByUser()
             // Start the foreground service only from applyLocalPlayback once we
             // know there is a playable stream — startForegroundService without
             // a following startForeground is killed by the system after 5-20s.
@@ -191,6 +202,18 @@ class ListenRepository @Inject constructor(
     }
 
     fun toggleListening() = setListening(!_state.value.listening)
+
+    /**
+     * App came back to the foreground: background polls may have been throttled
+     * (Doze / app standby), so fetch a fresh snapshot and re-apply playback now.
+     */
+    fun onAppForeground() {
+        if (!started) return
+        scope.launch {
+            refresh()
+            if (_state.value.listening) applyLocalPlayback(_state.value)
+        }
+    }
 
     suspend fun loadHistory(reset: Boolean = false) {
         val current = _state.value
@@ -345,23 +368,91 @@ class ListenRepository @Inject constructor(
         )
         if (createYoutube && videoId != null) {
             // Official IFrame only: never extract a stream or play YouTube on ExoPlayer.
+            // Keep the foreground service: the next non-YouTube track may come up
+            // while we are in the background.
             playback.stop()
-            playback.stopService()
             chatAudio.stop()
             youtube.prepare(videoId, position)
             return
         }
         youtube.unload()
-        val canPlay = ListenPlaybackPolicy.canPlayLocally(track, position)
-        if (!ListenPlaybackPolicy.shouldStartForegroundService(ui.listening, canPlay)) {
-            playback.stop()
-            playback.stopService()
+        val direct = bilibiliDirectEnabled(track)
+        // Room clock already past the end of the loaded track: the server advances
+        // ~0.8 s late. Keep player + foreground service and wait for it.
+        if (ListenPlaybackPolicy.isWaitingForServerAdvance(track, position, playback.loadedTrackId())) {
             return
         }
-        val url = track?.playableUrl() ?: return
+        val canPlay = ListenPlaybackPolicy.canPlayLocally(track, position, bilibiliDirect = direct)
+        if (!ListenPlaybackPolicy.shouldStartForegroundService(ui.listening, canPlay)) {
+            // Between tracks / nothing playable: stop the player but keep the
+            // foreground service while listening (it cannot be restarted from the
+            // background on Android 12+). It goes away in setListening(false).
+            playback.stop()
+            return
+        }
+        if (track == null) return
+        val url = playableUrlFor(track, direct) ?: return
         chatAudio.stop()
         playback.startService()
         playback.play(track, url, position, ui.playback?.startedAtMs ?: 0L)
+    }
+
+    private fun bilibiliDirectEnabled(track: ListenTrackDto?): Boolean =
+        track != null && track.isBilibili &&
+            displaySettings.prefs.value.bilibiliDirect &&
+            !bilibili.hasFailed(track.id)
+
+    /**
+     * Stream URL for [track]. B站 in direct mode: the client-resolved CDN URL
+     * (async; returns null and re-applies once resolved), or the server cache when
+     * resolution fails. Everything else: [ListenTrackDto.playableUrl].
+     */
+    private fun playableUrlFor(track: ListenTrackDto, direct: Boolean): String? {
+        val server = track.playableUrl()
+        if (!direct) return server
+        // Already playing this track directly: keep the same URL (no reload).
+        val loadedUrl = playback.loadedUrl()
+        if (loadedUrl != null && playback.loadedTrackId() == track.id &&
+            BilibiliDirectPolicy.isCdnUrl(loadedUrl) && !bilibili.isExpired(loadedUrl)
+        ) {
+            return loadedUrl
+        }
+        bilibili.cached(track.sourceId)?.let { return it.url }
+        if (biliResolveTrackId != track.id || biliResolveJob?.isActive != true) {
+            biliResolveTrackId = track.id
+            biliResolveJob?.cancel()
+            biliResolveJob = scope.launch {
+                val resolved = bilibili.resolve(track.sourceId)
+                if (resolved == null) {
+                    // No more direct attempts for this track: server cache from now on.
+                    bilibili.markFailed(track.id)
+                }
+                if (biliResolveTrackId == track.id) biliResolveTrackId = null
+                val ui = _state.value
+                if (ui.listening && ui.current?.id == track.id) applyLocalPlayback(ui)
+            }
+        }
+        return null
+    }
+
+    /** ExoPlayer error on a direct B站 URL. Expired → re-resolve; anything else → server cache. */
+    private fun onDirectStreamFailed(trackId: Long, url: String): Boolean {
+        val track = _state.value.current
+        if (track == null || track.id != trackId) return false
+        if (bilibili.isExpired(url) && !bilibili.hasFailed(trackId)) {
+            bilibili.invalidate(track.sourceId)
+        } else {
+            bilibili.markFailed(trackId)
+        }
+        if (bilibili.hasFailed(trackId) && track.playableUrl() == null) {
+            // No server copy either: let the player keep retrying the direct URL.
+            return false
+        }
+        scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            val ui = _state.value
+            if (ui.listening) applyLocalPlayback(ui)
+        }
+        return true
     }
 
     private fun startSyncLoop() {
@@ -386,7 +477,15 @@ class ListenRepository @Inject constructor(
                         maybeRefreshNearEnd(ui)
                         continue
                     }
-                    if (!ListenPlaybackPolicy.canPlayLocally(track, position)) continue
+                    if (!ListenPlaybackPolicy.canPlayLocally(
+                            track,
+                            position,
+                            bilibiliDirect = bilibiliDirectEnabled(track),
+                        )
+                    ) {
+                        maybeRefreshNearEnd(ui)
+                        continue
+                    }
                     playback.syncTo(position)
                     maybeRefreshNearEnd(ui)
                 } catch (e: CancellationException) {

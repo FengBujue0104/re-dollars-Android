@@ -11,7 +11,19 @@ import mk.ry.redollars.net.ListenTrackDto
  */
 object ListenPlaybackPolicy {
     const val NEAR_END_THRESHOLD_MS = 2_500L
-    const val NEAR_END_GRACE_MS = 400L
+    /**
+     * The server advances ~0.8 s after `durationMs` (measured: endedAt - startedAt -
+     * durationMs = +786..+800 ms), so a refresh at remaining + 400 ms always saw the
+     * old track. Wait past the server's own overrun instead.
+     */
+    const val NEAR_END_GRACE_MS = 1_200L
+    /**
+     * Same track, room clock already past `durationMs`: the server has not advanced
+     * yet. Keep the player and the foreground service as they are for this long
+     * instead of stop()+stopService() (which, in the background, can never be
+     * restarted on Android 12+).
+     */
+    const val TRACK_OVERRUN_WAIT_MS = 20_000L
     /** Minimum wait when the track has already ended, so we do not refresh every 400ms. */
     const val ENDED_REFRESH_BACKOFF_MS = 5_000L
 
@@ -25,8 +37,8 @@ object ListenPlaybackPolicy {
     const val SYNC_HOLD_EXIT_MS = 250L
     /** Above this, a hard seek is used; between enter and this, only the playback rate is nudged. */
     const val SYNC_SEEK_MS = 4_000L
-    /** While buffering, allow even larger drift before seeking (seeking discards the buffer). */
-    const val SYNC_SEEK_WHILE_BUFFERING_MS = 10_000L
+    /** Minimum gap between two sync hard seeks (a new play session is exempt). */
+    const val SEEK_COOLDOWN_MS = 10_000L
     const val SYNC_NUDGE_FAST = 1.06f
     const val SYNC_NUDGE_SLOW = 0.94f
     const val SYNC_SPEED_NORMAL = 1.0f
@@ -60,13 +72,35 @@ object ListenPlaybackPolicy {
      * YouTube (no audio stream), missing URLs, and already-ended tracks must
      * not trigger [android.content.Context.startForegroundService].
      */
-    fun canPlayLocally(track: ListenTrackDto?, positionMs: Long): Boolean {
+    fun canPlayLocally(
+        track: ListenTrackDto?,
+        positionMs: Long,
+        bilibiliDirect: Boolean = false,
+    ): Boolean {
         if (track == null) return false
-        val url = track.playableUrl() ?: return false
-        if (url.isBlank()) return false
+        val url = track.playableUrl()
+            ?: if (bilibiliDirect && track.isBilibili &&
+                BilibiliDirectPolicy.parseSourceId(track.sourceId) != null
+            ) "direct" else null
+        if (url.isNullOrBlank()) return false
         val duration = track.durationMs
         if (duration != null && duration > 0L && positionMs >= duration) return false
         return true
+    }
+
+    /**
+     * Room clock is past the end of the track the player already has loaded, and
+     * the server simply has not advanced yet: hold, do not tear playback down.
+     */
+    fun isWaitingForServerAdvance(
+        track: ListenTrackDto?,
+        positionMs: Long,
+        loadedTrackId: Long?,
+    ): Boolean {
+        if (track == null || loadedTrackId == null || track.id != loadedTrackId) return false
+        val duration = track.durationMs ?: return false
+        if (duration <= 0L) return false
+        return positionMs >= duration && positionMs < duration + TRACK_OVERRUN_WAIT_MS
     }
 
     /** Start the media foreground service only when we are in the room and can play. */
@@ -158,6 +192,7 @@ object ListenPlaybackPolicy {
         currentSpeed: Float = SYNC_SPEED_NORMAL,
         buffering: Boolean = false,
         preferSeek: Boolean = false,
+        sinceLastSeekMs: Long = Long.MAX_VALUE,
     ): SyncDecision {
         val drift = targetPositionMs - playerPositionMs
         val abs = kotlin.math.abs(drift)
@@ -179,12 +214,17 @@ object ListenPlaybackPolicy {
             val speed = if (drift > 0L) SYNC_NUDGE_FAST else SYNC_NUDGE_SLOW
             return SyncDecision(SyncAction.NUDGE, speed)
         }
-        if (buffering && abs <= SYNC_SEEK_WHILE_BUFFERING_MS) {
+        if (buffering) {
+            // Never hard-seek while buffering: the seek throws away what was fetched
+            // and restarts the load, which on a slow CDN is a silent loop. A stream
+            // that is really stuck is the no-progress watchdog's job.
             val speed = if (drift > 0L) SYNC_NUDGE_FAST else SYNC_SPEED_NORMAL
             return SyncDecision(SyncAction.NUDGE, speed)
         }
-        if (preferSeek) {
-            return SyncDecision(SyncAction.SEEK, SYNC_SPEED_NORMAL)
+        if (!preferSeek && sinceLastSeekMs < SEEK_COOLDOWN_MS) {
+            // Just seeked: give the player time to land before seeking again.
+            val speed = if (drift > 0L) SYNC_NUDGE_FAST else SYNC_NUDGE_SLOW
+            return SyncDecision(SyncAction.NUDGE, speed)
         }
         return SyncDecision(SyncAction.SEEK, SYNC_SPEED_NORMAL)
     }
@@ -287,12 +327,57 @@ object ListenPlaybackPolicy {
             targetPositionMs <= START_FROM_ZERO_MS &&
             playerPositionMs > START_FROM_ZERO_MS + OPENING_GRACE_MS
 
-    /** Max consecutive re-opens of a stream that failed to load (reset when it reaches READY). */
+    /** Fast re-opens of a failing stream before switching to slow retries. */
     const val RECOVER_MAX_ATTEMPTS = 8
     const val RECOVER_MIN_INTERVAL_MS = 2_000L
+    /** Past [RECOVER_MAX_ATTEMPTS], keep retrying at this pace instead of giving up. */
+    const val RECOVER_SLOW_INTERVAL_MS = 15_000L
+    /** The retry counter is only cleared after this much uninterrupted playback. */
+    const val RECOVER_STABLE_PLAY_MS = 10_000L
+    /** Expected-to-play but position frozen for this long = stalled stream. */
+    const val WATCHDOG_STALL_MS = 8_000L
+    /** Position must move by more than this to count as progress. */
+    const val WATCHDOG_PROGRESS_EPSILON_MS = 300L
     /** ExoPlayer ENDED this much before the room clock says the track ends = truncated stream. */
     const val ENDED_EARLY_SLACK_MS = 3_000L
 
+    fun recoverIntervalMs(attempts: Int): Long =
+        if (attempts < RECOVER_MAX_ATTEMPTS) RECOVER_MIN_INTERVAL_MS else RECOVER_SLOW_INTERVAL_MS
+
+    /** Never gives up: after the fast attempts it keeps going at [RECOVER_SLOW_INTERVAL_MS]. */
     fun shouldRecoverPlayback(attempts: Int, sinceLastAttemptMs: Long): Boolean =
-        attempts < RECOVER_MAX_ATTEMPTS && sinceLastAttemptMs >= RECOVER_MIN_INTERVAL_MS
+        sinceLastAttemptMs >= recoverIntervalMs(attempts)
+
+    /**
+     * READY alone is not success (a stream can reach READY and stall again right
+     * away), so attempts reset only after [RECOVER_STABLE_PLAY_MS] of real playback.
+     */
+    fun shouldResetRecoverAttempts(playingSinceMs: Long?, nowMs: Long): Boolean =
+        playingSinceMs != null && nowMs - playingSinceMs >= RECOVER_STABLE_PLAY_MS
+
+    /**
+     * Whether the player should be producing sound right now. User pause, audio-focus
+     * loss, transient suppression, a held re-prepare, ENDED and IDLE are not stalls.
+     */
+    fun expectsProgress(
+        hasItem: Boolean,
+        playWhenReady: Boolean,
+        userPaused: Boolean,
+        focusLost: Boolean,
+        suppressed: Boolean,
+        pendingAlign: Boolean,
+        ended: Boolean,
+        idle: Boolean,
+    ): Boolean = hasItem && playWhenReady && !userPaused && !focusLost && !suppressed &&
+        !pendingAlign && !ended && !idle
+
+    /** Watchdog: no position progress for [WATCHDOG_STALL_MS] while we expect sound. */
+    fun isStalled(expectsProgress: Boolean, lastProgressAtMs: Long, nowMs: Long): Boolean =
+        expectsProgress && nowMs - lastProgressAtMs >= WATCHDOG_STALL_MS
+
+    fun madeProgress(lastPositionMs: Long, positionMs: Long): Boolean =
+        kotlin.math.abs(positionMs - lastPositionMs) > WATCHDOG_PROGRESS_EPSILON_MS
+
+    /** The sync tick may (re)start playback only when the user has not paused and focus is ours. */
+    fun mayAutoResume(userPaused: Boolean, focusLost: Boolean): Boolean = !userPaused && !focusLost
 }

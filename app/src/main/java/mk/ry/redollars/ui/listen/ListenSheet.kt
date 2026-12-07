@@ -1,5 +1,7 @@
 package mk.ry.redollars.ui.listen
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,7 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import mk.ry.redollars.ui.common.StableModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -181,7 +183,7 @@ fun ListenSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    StableModalBottomSheet(onDismissRequest = onDismiss) {
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         LaunchedEffect(state.clockLocalAt, state.current?.id) {
             while (true) {
@@ -192,7 +194,13 @@ fun ListenSheet(
         val track = state.current
         val position = state.positionMs(now)
 
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Headset, contentDescription = null)
                 Spacer(Modifier.width(8.dp))

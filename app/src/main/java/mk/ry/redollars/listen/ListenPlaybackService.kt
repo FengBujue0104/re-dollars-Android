@@ -12,7 +12,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import android.os.Bundle
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import androidx.media3.session.MediaSessionService
 import dagger.hilt.android.AndroidEntryPoint
 import mk.ry.redollars.MainActivity
@@ -53,6 +59,9 @@ class ListenPlaybackService : MediaSessionService() {
                 controller: MediaSession.ControllerInfo,
             ): MediaSession.ConnectionResult {
                 val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    .buildUpon()
+                    .add(STOP_COMMAND)
+                    .build()
                 val playerCommands = Player.Commands.Builder()
                     .add(Player.COMMAND_PLAY_PAUSE)
                     .add(Player.COMMAND_STOP)
@@ -62,11 +71,28 @@ class ListenPlaybackService : MediaSessionService() {
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands)
                     .setAvailablePlayerCommands(playerCommands)
+                    .setMediaButtonPreferences(listOf(stopButton()))
                     .build()
             }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle,
+            ): ListenableFuture<SessionResult> {
+                if (customCommand.customAction == STOP_ACTION) {
+                    // Notification "stop" means leave listen-together, not "pause until the next sync tick".
+                    listen.setListening(false)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                return super.onCustomCommand(session, controller, customCommand, args)
+            }
         }
-        session = MediaSession.Builder(this, playback.player)
+        // sessionPlayer records user pause/stop so the sync loop never overrides them.
+        session = MediaSession.Builder(this, playback.sessionPlayer)
             .setCallback(callback)
+            .setMediaButtonPreferences(listOf(stopButton()))
             .setSessionActivity(launch)
             .build()
     }
@@ -124,7 +150,15 @@ class ListenPlaybackService : MediaSessionService() {
         )
     }
 
+    private fun stopButton(): CommandButton =
+        CommandButton.Builder(CommandButton.ICON_STOP)
+            .setDisplayName("退出一起听")
+            .setSessionCommand(STOP_COMMAND)
+            .build()
+
     companion object {
+        const val STOP_ACTION = "mk.ry.redollars.listen.STOP"
+        val STOP_COMMAND = SessionCommand(STOP_ACTION, Bundle.EMPTY)
         const val CHANNEL_ID = "listen_together"
         /** Same id Media3's DefaultMediaNotificationProvider uses, so it can replace us. */
         const val NOTIFICATION_ID = 1001

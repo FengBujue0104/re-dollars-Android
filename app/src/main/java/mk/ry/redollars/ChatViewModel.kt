@@ -1078,7 +1078,11 @@ class ChatViewModel @Inject constructor(
     }
 
     /** Driven by the UI lifecycle (foreground/background). */
-    fun setForeground(active: Boolean) = repo.setForeground(active)
+    fun setForeground(active: Boolean) {
+        repo.setForeground(active)
+        // Back in front: re-sync listen-together now instead of waiting for the next poll.
+        if (active) listenRepo.onAppForeground()
+    }
 
     fun externalLog(line: String) = log(line)
 

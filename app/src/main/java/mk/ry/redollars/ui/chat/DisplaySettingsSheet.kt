@@ -1,5 +1,7 @@
 package mk.ry.redollars.ui.chat
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,7 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import mk.ry.redollars.ui.common.StableModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -36,8 +38,15 @@ fun DisplaySettingsSheet(
     onChange: ((DisplayPrefs) -> DisplayPrefs) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 24.dp)) {
+    StableModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                // Taller than the screen on most phones: scroll inside the sheet.
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp)
+                .padding(bottom = 24.dp),
+        ) {
             Text(
                 text = "界面设置",
                 style = MaterialTheme.typography.titleMedium,
@@ -91,6 +100,12 @@ fun DisplaySettingsSheet(
                 onChecked = { v -> onChange { it.copy(youtubeVideoPlayback = v) } },
             )
             YoutubeLoginRow()
+            SwitchRow(
+                title = "B 站直连优先",
+                caption = "打开后，一起听里的 B 站曲目由手机直接向 B 站取音频流（无需登录），任何失败都会立刻回退到服务器缓存，本曲不再重试直连。关闭时只用服务器缓存（更稳）。默认关闭。",
+                checked = prefs.bilibiliDirect,
+                onChecked = { v -> onChange { it.copy(bilibiliDirect = v) } },
+            )
             SwitchRow(
                 title = "显示一起听顶栏",
                 caption = "关闭后隐藏聊天标题栏下方的一起听迷你条，可在本页重新打开。隐藏后网易云/上传和 YouTube 都继续出声。默认显示。",

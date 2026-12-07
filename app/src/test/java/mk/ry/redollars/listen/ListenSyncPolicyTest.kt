@@ -68,8 +68,10 @@ class ListenSyncPolicyTest {
         assertEquals("seeking while buffering would drop the buffer", SyncAction.NUDGE, modest.action)
         assertEquals(ListenPlaybackPolicy.SYNC_NUDGE_FAST, modest.playbackSpeed, 0.001f)
 
-        val huge = decide(10_000, 10_000 + 10_001, buffering = true)
-        assertEquals(SyncAction.SEEK, huge.action)
+        // 1.7.3: never hard-seek while buffering, however large the gap; a stuck
+        // stream is the no-progress watchdog's job (seek would restart the load).
+        val huge = decide(10_000, 10_000 + 60_000, buffering = true)
+        assertEquals(SyncAction.NUDGE, huge.action)
     }
 
     @Test
@@ -225,7 +227,9 @@ class ListenSyncPolicyTest {
         assertTrue(ListenPlaybackPolicy.shouldRecoverPlayback(0, 10_000L))
         assertFalse("too soon after the last attempt", ListenPlaybackPolicy.shouldRecoverPlayback(1, 500L))
         assertTrue(ListenPlaybackPolicy.shouldRecoverPlayback(7, 2_000L))
-        assertFalse("gives up after the cap", ListenPlaybackPolicy.shouldRecoverPlayback(ListenPlaybackPolicy.RECOVER_MAX_ATTEMPTS, 60_000L))
+        // 1.7.3: past the cap it never gives up, it only slows down.
+        assertFalse(ListenPlaybackPolicy.shouldRecoverPlayback(ListenPlaybackPolicy.RECOVER_MAX_ATTEMPTS, 5_000L))
+        assertTrue(ListenPlaybackPolicy.shouldRecoverPlayback(ListenPlaybackPolicy.RECOVER_MAX_ATTEMPTS, 60_000L))
     }
 
     // ---- v1.7.2: never replay the intro of a song that is already audible ----
