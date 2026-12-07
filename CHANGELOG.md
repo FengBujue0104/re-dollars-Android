@@ -3,6 +3,19 @@
 v0.0 — v0.3.18 为旧版本号方案下的历史发布说明（保留备查）。
 自 v1.2 起改用上游版本号方案（versionName 1.2 / versionCode 3），发布由 GitHub Actions 自动完成。
 
+## v1.7.4 — 视频预览全屏/竖屏占比、磁盘缓存，登录后组件授权提醒  (2026-12-07)
+
+针对「预览视频窗口占不满屏、横屏无法切横屏全屏、竖屏被塞进小的 16:9 播放器再缩放」「加载慢、播放追上缓冲转圈、再播仍重新缓冲」以及「登录后没有提醒要等组件授权，关掉就没法完整使用」。versionCode **26** / versionName **1.7.4**。依赖只新增同版本 media3-datasource / media3-database；YouTube 仍只用官方 IFrame，不提取直链；证书固定策略未变。
+
+## 原因
+- **窗口与比例**：预览用 Dialog 里固定 `aspectRatio(16f/9f)` 的 PlayerView，没有按真实画面比例布局，也没有横屏全屏入口。
+- **加载与再播**：每次打开都是全新 ExoPlayer + 无磁盘缓存的 HTTP 数据源，未调 LoadControl。聊天视频（例如 lsky.ry.mk 上 1080p HEVC，约 22 Mbps）码率高，默认缓冲不够就会追上；关对话后缓存也丢掉。视频本身走 `lsky.ry.mk` 直链（支持 Range，不经 rd.ry.mk 代理）。
+
+## 修复
+- 新的沉浸式 `VideoPlayerActivity`：PlayerView 全屏 `RESIZE_MODE_FIT`，按真实宽高比显示（竖屏铺满高度，横屏铺满宽度）；横屏视频提供旋转按钮切到横屏全屏（immersive，退出时恢复方向和系统栏）。独立 Activity + `configChanges`，旋转不会重建 MainActivity / WebView。
+- 384 MB LRU `SimpleCache`（磁盘紧张时按剩余空间缩小，最低 64 MB）+ `CacheDataSource`，再播走磁盘。LoadControl：起播 2.5 s、再缓冲 6 s、最多向前缓冲 120 s、回退缓冲 30 s。
+- 登录页顶部提示「登录后还要等组件授权，完成前不要关闭/退出」；授权进行中有进度；超时提示刷新；关闭时若授权未完成会确认；下次启动若上次未完成，主界面顶部出现「组件授权未完成…继续授权」横幅。
+
 ## v1.7.3 — 一起听：B 站长时间无声 / 切后台断播修复，B 站直连开关，菜单下拉跳动  (2026-12-07)
 
 针对「B 站音频仍可能长时间无声、偶尔响一秒又没声」「切到后台会断」「一起听/界面设置菜单拉到底再往下拉画面跳动」。versionCode **25** / versionName **1.7.3**。证书固定策略未变（只固定中间/根证书；B 站 CDN 走系统信任，不加叶子固定）；依赖未升级；YouTube 仍只用官方 IFrame。

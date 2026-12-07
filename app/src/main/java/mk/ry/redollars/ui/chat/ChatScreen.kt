@@ -129,6 +129,15 @@ fun ChatScreen(
                     // login WebView, as before.
                     onAccount = { if (vm.session != null) vm.showAccount = true else onOpenLogin() },
                 )
+                if (mk.ry.redollars.auth.LoginAuthPolicy.showResumeBanner(
+                        loggedIn = vm.session != null,
+                        authReady = vm.authReady,
+                        stage = vm.authStage,
+                        loginVisible = vm.showLogin,
+                    )
+                ) {
+                    mk.ry.redollars.ui.AuthResumeBanner(onResume = vm::resumeAuth)
+                }
                 if (displayPrefs.showListenMiniBar &&
                     (listenState.current != null || listenState.listeners.count > 0)
                 ) {

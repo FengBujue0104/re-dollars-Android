@@ -1,6 +1,5 @@
 package mk.ry.redollars.ui.render
 
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -32,7 +31,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -50,15 +48,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -305,92 +294,15 @@ private fun loadVideoMeta(dir: File, url: String): VideoMeta? = runCatching {
     }
 }.getOrNull()
 
-/** Fullscreen ExoPlayer dialog for a remote video clip; shared by inline messages,
- *  the media wall, and composer previews. */
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+/** Opens the immersive fullscreen video viewer ([VideoPlayerActivity]) for a remote
+ *  clip; shared by inline messages, the media wall, and composer previews. Kept as a
+ *  composable with the old dialog's signature so callers stay unchanged: it launches
+ *  the activity once and reports itself closed immediately. */
 @Composable
 fun VideoViewerDialog(url: String, onClose: () -> Unit) {
     val ctx = LocalContext.current
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    val player = remember {
-        val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(Config.BROWSER_UA)
-            .setAllowCrossProtocolRedirects(true)
-        ExoPlayer.Builder(ctx)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(http))
-            .build()
-            .apply {
-                setMediaItem(MediaItem.fromUri(url))
-                playWhenReady = true
-                addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(state: Int) {
-                        loading = state == Player.STATE_BUFFERING
-                    }
-
-                    override fun onPlayerError(e: PlaybackException) {
-                        loading = false
-                        error = "播放失败：${e.errorCodeName} (${e.errorCode})"
-                    }
-                })
-                prepare()
-            }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { player.release() }
-    }
-
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            AndroidView(
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).align(Alignment.Center),
-                factory = { c ->
-                    PlayerView(c).apply {
-                        this.player = player
-                        useController = true
-                    }
-                },
-            )
-
-            if (loading && error == null) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-
-            error?.let { msg ->
-                Column(
-                    Modifier.align(Alignment.Center).padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(msg, color = Color.White, textAlign = TextAlign.Center)
-                    TextButton(onClick = {
-                        runCatching {
-                            if (!url.startsWith("http://") && !url.startsWith("https://")) return@runCatching
-                            ctx.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                    .setDataAndType(Uri.parse(url), "video/*")
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                        onClose()
-                    }) { Text("用浏览器打开", color = Color.White) }
-                }
-            }
-
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-            ) {
-                Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color.White)
-            }
-        }
+    androidx.compose.runtime.LaunchedEffect(url) {
+        mk.ry.redollars.ui.video.VideoPlayerActivity.start(ctx, url)
+        onClose()
     }
 }

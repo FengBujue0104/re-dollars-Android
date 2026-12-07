@@ -235,6 +235,51 @@ private fun RedollarsApp(
                     }
 
                     if (vm.showLogin) {
+                        mk.ry.redollars.ui.LoginAuthHintCard(
+                            hint = mk.ry.redollars.auth.LoginAuthPolicy.overlayHint(
+                                loggedIn = vm.session != null,
+                                stage = vm.authStage,
+                                timedOut = vm.authTimedOut,
+                                resumed = vm.authResumedFromLastRun,
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(start = 60.dp, end = 60.dp, top = 6.dp),
+                        )
+                    }
+                    var confirmCloseLogin by remember { mutableStateOf(false) }
+                    if (confirmCloseLogin) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { confirmCloseLogin = false },
+                            title = { androidx.compose.material3.Text("组件授权还没完成") },
+                            text = {
+                                androidx.compose.material3.Text(
+                                    "现在关闭的话，暂时无法发言、编辑和接收推送。" +
+                                        "之后可以在主界面顶部点「继续授权」完成。确定关闭吗？",
+                                )
+                            },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(onClick = { confirmCloseLogin = false }) {
+                                    androidx.compose.material3.Text("继续等待")
+                                }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    confirmCloseLogin = false
+                                    vm.dismissLogin()
+                                }) { androidx.compose.material3.Text("仍然关闭") }
+                            },
+                        )
+                    }
+                    androidx.activity.compose.BackHandler(enabled = vm.showLogin && !confirmCloseLogin) {
+                        if (mk.ry.redollars.auth.LoginAuthPolicy.confirmClose(vm.session != null, vm.authStage)) {
+                            confirmCloseLogin = true
+                        } else {
+                            vm.dismissLogin()
+                        }
+                    }
+                    if (vm.showLogin) {
                         FilledTonalIconButton(
                             onClick = vm::retryAuth,
                             modifier = Modifier
@@ -245,7 +290,13 @@ private fun RedollarsApp(
                             Icon(Icons.Filled.Refresh, contentDescription = "刷新登录页")
                         }
                         FilledTonalIconButton(
-                            onClick = vm::dismissLogin,
+                            onClick = {
+                                if (mk.ry.redollars.auth.LoginAuthPolicy.confirmClose(vm.session != null, vm.authStage)) {
+                                    confirmCloseLogin = true
+                                } else {
+                                    vm.dismissLogin()
+                                }
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .statusBarsPadding()

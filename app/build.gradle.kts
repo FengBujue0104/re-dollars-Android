@@ -24,8 +24,8 @@ android {
         applicationId = "mk.ry.redollars"
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
-        versionName = "1.7.3"
+        versionCode = 26
+        versionName = "1.7.4"
     }
 
     signingConfigs {
@@ -110,6 +110,9 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-ui:1.8.0")
     implementation("androidx.media3:media3-datasource-okhttp:1.8.0")
+    // Disk cache (SimpleCache/CacheDataSource) for chat video replays; same version.
+    implementation("androidx.media3:media3-datasource:1.8.0")
+    implementation("androidx.media3:media3-database:1.8.0")
     implementation("androidx.media3:media3-session:1.8.0")
 
     implementation("androidx.room:room-runtime:2.8.4")

@@ -188,6 +188,17 @@ class ChatViewModel @Inject constructor(
     /** True once the backend Bearer token is validated for this session's uid. */
     var authReady by mutableStateOf(false); private set
 
+    /** Where the post-login component authorization (rymk-auth) currently is. */
+    var authStage by mutableStateOf(mk.ry.redollars.auth.LoginAuthPolicy.Stage.Idle); private set
+    /** The current rymk-auth attempt hit its 60 s timeout. */
+    var authTimedOut by mutableStateOf(false); private set
+    /** The previous app run exited while component authorization was unfinished. */
+    var authResumedFromLastRun by mutableStateOf(false); private set
+
+    private fun setAuthPending(pending: Boolean) {
+        sessionHintPrefs.edit().putBoolean("auth_pending", pending).apply()
+    }
+
     /** Logged into Bangumi but the backend JWT is not currently valid. */
     val backendAuthExpired: Boolean get() = session != null && !authReady
     /** Non-null asks the host to load the rymk-auth start URL in the login WebView. */
@@ -221,6 +232,7 @@ class ChatViewModel @Inject constructor(
         }
 
     init {
+        authResumedFromLastRun = sessionHintPrefs.getBoolean("auth_pending", false)
         viewModelScope.launch { repo.logs.collect { log(it) } }
         viewModelScope.launch {
             repo.pushJumpRequests.collect { id ->
@@ -289,6 +301,7 @@ class ChatViewModel @Inject constructor(
 
         session = info
         authReady = false
+        authStage = mk.ry.redollars.auth.LoginAuthPolicy.Stage.Checking
         // Remember we have a session so future launches auto-login silently on open.
         sessionHintPrefs.edit().putBoolean("had_session", true).apply()
         loginJob?.cancel()
@@ -322,6 +335,7 @@ class ChatViewModel @Inject constructor(
                     if (generation != authGeneration || session?.uid != info.uid) return@launch
                     authReady = false
                     showLogin = false
+                    authStage = mk.ry.redollars.auth.LoginAuthPolicy.Stage.Idle
                     log("Backend auth validation failed (network); keeping stored token")
                     sendStatus = "网络波动，授权稍后自动重试"
                     startPeriodicAuthCheck()
@@ -351,12 +365,16 @@ class ChatViewModel @Inject constructor(
         showLogin = true
         oauthRequestUrl = mk.ry.redollars.net.Config.rymkAuthStartUrl(authNonce!!)
         authReady = false
+        authStage = mk.ry.redollars.auth.LoginAuthPolicy.Stage.Authorizing
+        authTimedOut = false
+        setAuthPending(true)
         sendStatus = null
         log("Requesting rymk-auth authorization…")
         reauthTimeoutJob = viewModelScope.launch {
             kotlinx.coroutines.delay(60_000L)
             if (authNonce != null) {
                 log("rymk-auth timeout, showing retry")
+                authTimedOut = true
                 sendStatus = "授权超时，请点击刷新重试"
             }
         }
@@ -367,9 +385,23 @@ class ChatViewModel @Inject constructor(
         log("Retrying rymk-auth…")
     }
 
+    /** Main-screen "继续授权" banner: finish an interrupted component authorization
+     *  (or open the Bangumi login first when there is no session). */
+    fun resumeAuth() {
+        if (session == null) { showLogin = true; return }
+        beginReauth()
+        log("Resuming rymk-auth from banner")
+    }
+
     /** Mark the current backend token usable and restore the WebView to Bangumi. */
     private fun backendAuthReady(source: String) {
+        val previous = authStage
         authReady = true
+        authStage = mk.ry.redollars.auth.LoginAuthPolicy.Stage.Idle
+        authTimedOut = false
+        authResumedFromLastRun = false
+        setAuthPending(false)
+        if (mk.ry.redollars.auth.LoginAuthPolicy.announceDone(previous)) sendStatus = "组件授权完成，可以正常使用了"
         showLogin = false
         webViewReloadUrl = mk.ry.redollars.net.Config.DOLLARS_URL
         log("Backend auth ready ($source)")
@@ -450,6 +482,8 @@ class ChatViewModel @Inject constructor(
             reauthTimeoutJob?.cancel(); reauthTimeoutJob = null
             authNonce = null // consume the nonce before any suspension; duplicate callbacks are ignored
             oauthRequestUrl = null
+            authStage = mk.ry.redollars.auth.LoginAuthPolicy.Stage.Verifying
+            authTimedOut = false
             val uidForValidation = session?.uid
             val generation = authGeneration
             authValidationJob?.cancel()
@@ -471,6 +505,7 @@ class ChatViewModel @Inject constructor(
                             MessageRepository.AuthValidation.NetworkError -> {
                                 authReady = false
                                 showLogin = false
+                                authStage = mk.ry.redollars.auth.LoginAuthPolicy.Stage.Idle
                                 webViewReloadUrl = mk.ry.redollars.net.Config.DOLLARS_URL
                                 log("Persistent RD token validation deferred (network error)")
                                 sendStatus = "网络波动，授权稍后自动重试"
@@ -502,6 +537,7 @@ class ChatViewModel @Inject constructor(
                             MessageRepository.AuthValidation.NetworkError -> {
                                 authReady = false
                                 showLogin = false
+                                authStage = mk.ry.redollars.auth.LoginAuthPolicy.Stage.Idle
                                 webViewReloadUrl = mk.ry.redollars.net.Config.DOLLARS_URL
                                 log("Backend auth validation deferred (network error); JWT kept")
                                 sendStatus = "网络波动，授权稍后自动重试"
@@ -557,6 +593,10 @@ class ChatViewModel @Inject constructor(
         repo.clearAccountState()
         repo.clearAuthTokens()
         sessionHintPrefs.edit().putBoolean("had_session", false).apply()
+        setAuthPending(false)
+        authStage = mk.ry.redollars.auth.LoginAuthPolicy.Stage.Idle
+        authTimedOut = false
+        authResumedFromLastRun = false
         session = null
         authReady = false
         authNonce = null
@@ -589,6 +629,8 @@ class ChatViewModel @Inject constructor(
         showLogin = false
         oauthRequestUrl = null
         authNonce = null
+        authStage = mk.ry.redollars.auth.LoginAuthPolicy.Stage.Idle
+        authTimedOut = false
         if (session != null) webViewReloadUrl = mk.ry.redollars.net.Config.DOLLARS_URL
     }
 
