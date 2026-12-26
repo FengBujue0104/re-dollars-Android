@@ -1,0 +1,284 @@
+package mk.ry.redollars.legacy;
+
+import android.app.Activity;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.os.*;
+import android.text.InputType;
+import android.view.*;
+import android.widget.*;
+import java.io.IOException;
+import java.net.Proxy;
+import java.util.concurrent.*;
+
+/** Separate full-screen form so a 240px display still has space for an IME. */
+public final class WriteActivity extends Activity {
+    private static final int INK=0xff16293b, TEAL=0xff126f68;
+    private static final String PREFS="site", KEY="session";
+    private static Site.Session current; // Main thread only. No password in persistent state.
+    private enum Task { RESTORE, CHALLENGE, LOGIN, SEND }
+    private final Handler main = new Handler();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private volatile Transport wire;
+    private volatile boolean destroyed;
+    private Site site;
+    private Task running;
+    private TextView heading, note;
+    private EditText email, password, answer, text;
+    private ImageView image;
+    private Button submit, change, logout;
+    private CheckBox remember;
+    private LinearLayout form;
+    private boolean ready;
+    private static long draftUid;
+    private static String draft="";
+
+    static boolean hasAccount(Context context) {
+        return current != null || context.getSharedPreferences(PREFS,MODE_PRIVATE).contains(KEY);
+    }
+    private String saved() { return getSharedPreferences(PREFS,MODE_PRIVATE).getString(KEY,""); }
+    private void save(Site.Session session,boolean persist) {
+        current = session;
+        SharedPreferences.Editor editor=getSharedPreferences(PREFS,MODE_PRIVATE).edit();
+        if (persist && session != null) editor.putString(KEY,session.cookies);
+        else editor.remove(KEY);
+        editor.apply();
+    }
+    private int dp(int px) { return Math.round(px*getResources().getDisplayMetrics().density); }
+    private TextView label(String title,int size,int color) {
+        TextView v=new TextView(this);
+        v.setText(title); v.setTextColor(color); v.setTextSize(size);
+        v.setPadding(0,dp(5),0,dp(5));
+        return v;
+    }
+    private EditText field(String hint,int type) {
+        EditText v=new EditText(this);
+        v.setHint(hint); v.setSingleLine(true); v.setInputType(type);
+        v.setTextSize(16); v.setTextColor(INK); v.setMinHeight(dp(42));
+        v.setSaveEnabled(false);
+        form.addView(v,-1,-2);
+        return v;
+    }
+    private Button button(String label, boolean primary, View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(label); b.setTextSize(15); b.setMinHeight(dp(42));
+        if (primary) {
+            GradientDrawable tile = new GradientDrawable();
+            tile.setColor(TEAL); tile.setCornerRadius(dp(6));
+            b.setBackgroundDrawable(tile);
+            b.setTextColor(new android.content.res.ColorStateList(
+                new int[][]{{-android.R.attr.state_enabled},{android.R.attr.state_pressed},{}},
+                new int[]{0xffa0c3c2,0xff96f9cd,Color.WHITE}));
+        }
+        b.setOnClickListener(listener);
+        form.addView(b,-1,-2);
+        return b;
+    }
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        ScrollView page = new ScrollView(this);
+        page.setBackgroundColor(0xfff4f6f9);
+        form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(12),dp(6),dp(12),dp(12));
+        page.addView(form,-1,-2);
+        heading = label("",19,INK);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        form.addView(heading,-1,-2);
+        note = label("",13,TEAL);
+        form.addView(note,-1,-2);
+        email = field("Bangumi 邮箱",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        password = field("密码",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        image = new ImageView(this);
+        image.setAdjustViewBounds(true);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setContentDescription("图形验证码，点按换一张");
+        image.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { start(Task.CHALLENGE); }
+        });
+        form.addView(image,-1,dp(60));
+        answer = field("输入图中验证码",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        remember = new CheckBox(this);
+        remember.setText("在此设备保留登录状态");
+        remember.setTextColor(INK); remember.setTextSize(13);
+        form.addView(remember,-1,-2);
+        text = field("输入公开发言内容",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        text.setSingleLine(false); text.setMinLines(3); text.setMaxLines(6);
+        text.setGravity(Gravity.TOP|Gravity.LEFT);
+        submit = button("登录",true,new View.OnClickListener() {
+            public void onClick(View v) {
+                if (current != null) {
+                    if (text.getText().toString().trim().length()==0) { message("请先输入文字"); return; }
+                    start(Task.SEND);
+                } else if (!ready) {
+                    start(saved().length()>0 ? Task.RESTORE : Task.CHALLENGE);
+                } else {
+                    if (email.getText().toString().trim().length()==0 || password.length()==0 || answer.length()==0) {
+                        message("请填写邮箱、密码和验证码"); return;
+                    }
+                    start(Task.LOGIN);
+                }
+            }
+        });
+        change = button("换一张验证码",false,new View.OnClickListener() {
+            public void onClick(View v) { start(Task.CHALLENGE); }
+        });
+        logout = button("退出登录",false,new View.OnClickListener() {
+            public void onClick(View v) {
+                save(null,false);
+                draft=""; text.setText(""); finish();
+            }
+        });
+        setContentView(page);
+        render();
+        if (current == null) start(saved().length()>0 ? Task.RESTORE : Task.CHALLENGE);
+    }
+    private void message(String content) {
+        note.setText(content);
+        Toast.makeText(this,content,Toast.LENGTH_SHORT).show();
+    }
+    private void render() {
+        boolean logged=current!=null;
+        boolean restore=!logged && saved().length()>0;
+        boolean login=!logged && !restore;
+        for (View v : new View[]{email,password,image,answer,remember,change})
+            v.setVisibility(login ? View.VISIBLE : View.GONE);
+        logout.setVisibility(login ? View.GONE : View.VISIBLE);
+        text.setVisibility(logged ? View.VISIBLE : View.GONE);
+        heading.setText(logged ? "发言  ·  "+current.name : "登录 Bangumi");
+        submit.setText(logged ? "发送到聊天室" : restore ? "重试恢复" : ready ? "登录" : "重新获取验证码");
+        if (logged) {
+            note.setText("消息将公开发布到 Bangumi Dollars");
+            if (draftUid == current.uid) text.setText(draft);
+            draft=""; draftUid=0;
+        }
+    }
+    private void lock(boolean busy) {
+        for (View v : new View[]{image,answer,remember,submit,change,logout,text}) v.setEnabled(!busy);
+        email.setEnabled(running!=Task.LOGIN); password.setEnabled(running!=Task.LOGIN);
+    }
+    private final Runnable timeout = new Runnable() {
+        public void run() {
+            Transport t=wire;
+            if (t!=null) t.cancel();
+        }
+    };
+    private void start(final Task task) {
+        if (running!=null || destroyed) return;
+        running=task;
+        final Site.Session chosen=current;
+        if (task==Task.SEND) postingUid=chosen.uid;
+        final String stored=saved();
+        final String address=email.getText().toString();
+        final String secret=task==Task.LOGIN ? password.getText().toString() : "";
+        final String code=answer.getText().toString();
+        final String body=task==Task.SEND ? text.getText().toString() : "";
+        if (task==Task.LOGIN) password.setText("");
+        if (task==Task.CHALLENGE) {
+            ready=false; image.setImageDrawable(null); answer.setText("");
+        }
+        lock(true);
+        note.setText(task==Task.SEND ? "正在发送，请稍候…" : task==Task.LOGIN ? "正在验证账号…" :
+            task==Task.RESTORE ? "正在恢复会话…" : "正在从 bgm.tv 获取验证码…");
+        main.postDelayed(timeout,task==Task.CHALLENGE ? 65000L : 45000L);
+        worker.execute(new Runnable() {
+            public void run() {
+                Bitmap bitmap=null;
+                Site.Result result=null;
+                boolean ok=false;
+                try {
+                    if (wire==null) {
+                        wire=new Transport(ReaderActivity.roots(WriteActivity.this),true,Proxy.NO_PROXY);
+                        site=new Site(wire,chosen);
+                    }
+                    if (destroyed) return;
+                    if (task==Task.CHALLENGE) {
+                        byte[] bytes=site.challenge();
+                        BitmapFactory.Options bounds=new BitmapFactory.Options();
+                        bounds.inJustDecodeBounds=true;
+                        BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
+                        if (bounds.outWidth<=0 || bounds.outHeight<=0 || bounds.outWidth>1024 || bounds.outHeight>512)
+                            throw new IOException("Image size");
+                        bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
+                        if (bitmap==null) throw new IOException("Image format");
+                        ok=true;
+                    } else if (task==Task.RESTORE) ok=site.resume(stored);
+                    else if (task==Task.LOGIN) ok=site.login(address,secret,code);
+                    else result=site.post(body);
+                    done(task,ok,bitmap,result,false);
+                } catch (Exception e) {
+                    done(task,false,null,null,true);
+                } catch (LinkageError incompatible) {
+                    done(task,false,null,null,true);
+                }
+            }
+        });
+    }
+    private void done(final Task task,final boolean ok,final Bitmap bitmap,final Site.Result result,
+                      final boolean networkError) {
+        main.removeCallbacks(timeout);
+        main.post(new Runnable() {
+            public void run() {
+                if (destroyed) return;
+                running=null;
+                lock(false);
+                if (task==Task.SEND) {
+                    if (site!=null) save(site.session,saved().length()>0);
+                    if (result==Site.Result.SENT) {
+                        text.setText(""); draft=""; draftUid=0; setResult(RESULT_OK); finish(); return;
+                    }
+                    closeWire(); site=null;
+                    if (result==Site.Result.EXPIRED || current==null) {
+                        draft=text.getText().toString();
+                        draftUid=postingUid;
+                        text.setText("");
+                        render(); start(Task.CHALLENGE);
+                        message("登录已过期，重新登录同一账号后可查看草稿");
+                    } else if (result==Site.Result.REFUSED) message("站点拒绝发送，文字已保留");
+                    else message("发送结果未知，请先查看聊天室，避免重复发送");
+                    return;
+                }
+                if (task==Task.CHALLENGE && ok) {
+                    image.setImageBitmap(bitmap); ready=true;
+                    submit.setText("登录"); note.setText("仅提交至 bgm.tv，密码不会保存在设备上");
+                    return;
+                }
+                if (ok) {
+                    save(site.session,task==Task.RESTORE || remember.isChecked());
+                    email.setText(""); answer.setText(""); image.setImageDrawable(null);
+                    render(); text.requestFocus();
+                    return;
+                }
+                ready=false;
+                if (networkError) {
+                    closeWire(); site=null;
+                    render(); message("连接失败，请检查网络和日期后重试");
+                } else {
+                    save(null,false); render(); start(Task.CHALLENGE);
+                    message(task==Task.LOGIN ? "登录未成功，请检查邮箱、密码和验证码" : "请重新登录");
+                }
+            }
+        });
+    }
+
+    private long postingUid;
+    private void closeWire() {
+        Transport t=wire;
+        if (t!=null) t.cancel();
+        wire=null;
+    }
+    @Override public void onBackPressed() {
+        if (running==Task.SEND || running==Task.LOGIN) {
+            Toast.makeText(this,"请求处理中，请稍候",Toast.LENGTH_SHORT).show();
+        } else super.onBackPressed();
+    }
+    @Override protected void onDestroy() {
+        if (current!=null && text!=null && text.length()>0) {
+            draftUid=current.uid; draft=text.getText().toString();
+        }
+        destroyed=true; main.removeCallbacksAndMessages(null); closeWire();
+        worker.shutdownNow(); super.onDestroy();
+    }
+}

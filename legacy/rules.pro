@@ -1,0 +1,35 @@
+-dontobfuscate
+-dontoptimize
+-keep class mk.ry.redollars.legacy.ReaderActivity { *; }
+-keep class mk.ry.redollars.legacy.WriteActivity { *; }
+-keep class mk.ry.redollars.legacy.Transport { *; }
+-keep class mk.ry.redollars.legacy.Feed { *; }
+-keep class mk.ry.redollars.legacy.Site** { *; }
+-keep class org.legacycrypto.jce.provider.PKIXCertPathValidatorSpi { *; }
+-keep class org.legacycrypto.jcajce.provider.asymmetric.X509$Mappings { *; }
+-keep class org.legacycrypto.jcajce.provider.asymmetric.x509.CertificateFactory { *; }
+-keep class org.legacycrypto.jcajce.provider.asymmetric.EC$Mappings { *; }
+-keep class org.legacycrypto.jcajce.provider.asymmetric.RSA$Mappings { *; }
+-keep class org.legacycrypto.jcajce.provider.asymmetric.ec.KeyFactorySpi$EC { *; }
+-keep class org.legacycrypto.jcajce.provider.asymmetric.ec.SignatureSpi$ecDSA* { *; }
+-keep class org.legacycrypto.jcajce.provider.asymmetric.rsa.KeyFactorySpi { *; }
+-keep class org.legacycrypto.jcajce.provider.asymmetric.rsa.DigestSignatureSpi$SHA* { *; }
+-keep class org.legacycrypto.jcajce.provider.digest.SHA*$Mappings { *; }
+-keep class org.legacycrypto.jcajce.provider.digest.SHA*$Digest* { *; }
+-keep class org.legacycrypto.jcajce.provider.asymmetric.ec.AlgorithmParametersSpi { *; }
+-keep class org.legacycrypto.jcajce.provider.asymmetric.ec.KeyFactorySpi$ECDSA { *; }
+-keep class org.legacycrypto.jcajce.provider.symmetric.AES$Mappings { *; }
+-keep class org.legacycrypto.jce.provider.BouncyCastleProvider { *; }
+-dontwarn javax.naming.**
+-dontwarn java.awt.**
+-dontwarn java.beans.**
+-dontwarn javax.security.auth.kerberos.**
+-dontwarn javax.security.auth.x500.**
+-dontwarn javax.net.ssl.**
+-dontwarn java.security.**
+-dontwarn javax.crypto.**
+-dontwarn java.sql.**
+-dontwarn javax.xml.**
+-dontwarn java.lang.management.**
+-dontwarn sun.**
+-dontwarn org.legacycrypto.**

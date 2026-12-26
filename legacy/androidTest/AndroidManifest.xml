@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="mk.ry.redollars.legacy.debug.tests">
+    <uses-sdk android:minSdkVersion="10" android:targetSdkVersion="28" />
+    <instrumentation android:name="mk.ry.redollars.legacy.tests.ReaderChecks"
+        android:targetPackage="mk.ry.redollars.legacy.debug" />
+    <application android:label="Legacy 检查" />
+</manifest>
