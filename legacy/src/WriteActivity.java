@@ -195,7 +195,21 @@ public final class WriteActivity extends Activity {
                     }
                     if (destroyed) return;
                     if (task==Task.CHALLENGE) {
-                        byte[] bytes=site.challenge();
+                        byte[] bytes;
+                        try { bytes=site.challenge(); }
+                        catch (IOException first) {
+                            // Start a fresh form and cookie jar if a cold handshake
+                            // failed. Do not retry after cancellation or any POST.
+                            if (destroyed || wire==null || wire.cancelled()) throw first;
+                            closeWire();
+                            main.post(new Runnable() { public void run() {
+                                if (!destroyed) note.setText("连接中断，正在重新获取验证码…");
+                            }});
+                            wire=new Transport(ReaderActivity.roots(WriteActivity.this),true,Proxy.NO_PROXY);
+                            site=new Site(wire,null);
+                            if (destroyed) return;
+                            bytes=site.challenge();
+                        }
                         BitmapFactory.Options bounds=new BitmapFactory.Options();
                         bounds.inJustDecodeBounds=true;
                         BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);

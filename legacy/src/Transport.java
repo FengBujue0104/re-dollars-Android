@@ -31,6 +31,7 @@ final class Transport implements Site.Endpoint {
         this.proxy = proxy;
     }
 
+    boolean cancelled() { return stopped; }
     void cancel() {
         stopped = true;
         disconnect();
@@ -83,6 +84,10 @@ final class Transport implements Site.Endpoint {
                     stale instanceof TlsNoCloseNotifyException)) throw stale;
             }
         }
+        // Class loading on Dalvik can consume much of the server's handshake
+        // timeout. Initialize the certificate provider before opening TCP.
+        try { CertificateFactory.getInstance("X.509", Certificates.PROVIDER); }
+        catch (CertificateException invalid) { throw new IOException("X.509 unavailable"); }
         Socket s = proxy == Proxy.NO_PROXY ? new Socket() : new Socket(proxy);
         socket = s;
         boolean complete = false;
