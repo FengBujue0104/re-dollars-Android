@@ -27,6 +27,8 @@ final class Site {
     private final Map<String,String> jar = new LinkedHashMap<String,String>();
     private String token;
     Session session;
+    String stage = "连接站点";
+    int status;
 
     Site(Endpoint client, Session previous) {
         this.client = client;
@@ -74,7 +76,11 @@ final class Site {
         return b.toString();
     }
     private Transport.Reply call(String path, String form) throws IOException {
+        stage = path.equals("/FollowTheRabbit") ? "提交登录" : path.equals("/login") ? "获取登录页" :
+            path.startsWith("/signup/") ? "加载验证码" : form!=null ? "发送" : "确认登录状态";
+        status = 0;
         Transport.Reply r = client.site(path,form,cookies(false));
+        status = r.code;
         for (String header : r.cookies) accept(header);
         return r;
     }
@@ -107,8 +113,13 @@ final class Site {
             "&loginsubmit="+encode("登录");
         token = null;
         Transport.Reply reply = call("/FollowTheRabbit",form);
-        if (reply.code >= 400 || !jar.containsKey("chii_auth")) return false;
+        if (reply.code >= 400) throw new IOException("Site refused request");
+        if (!jar.containsKey("chii_auth")) return false;
         return verify();
+    }
+
+    String pendingSession() {
+        return jar.containsKey("chii_auth") ? cookies(true) : null;
     }
 
     boolean resume(String cookies) throws IOException {
@@ -118,11 +129,18 @@ final class Site {
     }
 
     private boolean verify() throws IOException {
-        Transport.Reply page = call("/dollars",null);
+        // The chat page can require extra checks or be temporarily unavailable.
+        // Recheck the same site's identity on its home page, never replay login.
+        try { return identity("/dollars"); }
+        catch (IOException first) { return identity("/"); }
+    }
+
+    private boolean identity(String path) throws IOException {
+        Transport.Reply page = call(path,null);
         if (page.code == 401 || loginRedirect(page)) return false;
         if (page.code != 200) throw new IOException("Session");
         String html = page.text();
-        String id = find(html,"\\bCHOBITS_UID\\s*=\\s*['\"]?(\\d{1,15})");
+        String id = find(html,"\\bCHOBITS_UID\\s*=\\s*['\"]?(\\d{1,15})(?!\\d)");
         if (id.length() == 0) throw new IOException("Unknown page");
         long uid = Long.parseLong(id);
         if (uid <= 0 || !jar.containsKey("chii_auth")) return false;

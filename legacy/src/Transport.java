@@ -54,7 +54,7 @@ final class Transport implements Site.Endpoint {
 
     public Reply site(String path, String form, String cookies) throws IOException {
         if (!SITE.equals(host) || !((form == null)
-                ? (path.equals("/login") || path.equals("/dollars") || path.matches("/signup/captcha\\?[0-9]+"))
+                ? (path.equals("/login") || path.equals("/dollars") || path.equals("/") || path.matches("/signup/captcha\\?[0-9]+"))
                 : (path.equals("/FollowTheRabbit") || path.equals("/dollars?ajax=1"))))
             throw new IOException("Origin");
         if (cookies.indexOf('\r') >= 0 || cookies.indexOf('\n') >= 0) throw new IOException("Cookie");
@@ -72,7 +72,9 @@ final class Transport implements Site.Endpoint {
 
     private Reply call(String path, String form, String cookies) throws IOException {
         if (stopped) throw new InterruptedIOException();
-        if (System.nanoTime() - lastUse > 20000000000L) disconnect();
+        // The peer can retire an idle captcha connection while the user types.
+        // Use a fresh authenticated socket for a one-shot form submission.
+        if (form != null || System.nanoTime() - lastUse > 20000000000L) disconnect();
         // An immediately following page can use the same authenticated connection.
         // If the peer closed it while idle, retry this read-only GET once.
         if (channel != null && socket != null) {
@@ -285,7 +287,7 @@ final class Transport implements Site.Endpoint {
                 if (site && h.startsWith("set-cookie:")) cookies.add(raw.substring(11).trim());
                 if (site && h.startsWith("location:")) location = raw.substring(9).trim();
                 if (h.startsWith("content-type:")) type = h.substring(13).trim();
-                if (h.startsWith("content-encoding:") && !h.substring(17).trim().equals("identity"))
+                if (code==200 && h.startsWith("content-encoding:") && !h.substring(17).trim().equals("identity"))
                     throw new IOException("Unsupported encoding");
                 if (h.startsWith("connection:") && h.contains("close")) reuse = false;
                 if (h.startsWith("transfer-encoding:")) {
@@ -298,6 +300,15 @@ final class Transport implements Site.Endpoint {
                     length = Integer.parseInt(h.substring(15).trim());
                     if (length < 0) throw new IOException("Length");
                 }
+            }
+            // A redirect may be delimited by connection close. Only its headers
+            // are needed. Never try to reuse the connection with unread data.
+            if (site && (code >= 300 || code == 204)) {
+                Reply headers = new Reply(code,new byte[0],false);
+                headers.cookies.addAll(cookies);
+                headers.location=location;
+                headers.type=type;
+                return headers;
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];

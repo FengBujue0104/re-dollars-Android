@@ -8,7 +8,8 @@ import android.os.*;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
-import java.io.IOException;
+import android.webkit.*;
+import java.io.*;
 import java.net.Proxy;
 import java.util.concurrent.*;
 
@@ -27,7 +28,9 @@ public final class WriteActivity extends Activity {
     private TextView heading, note;
     private EditText email, password, answer, text;
     private ImageView image;
-    private Button submit, change, logout;
+    private Button submit, change, logout, webLogin;
+    private String webSession;
+    private String failure;
     private CheckBox remember;
     private LinearLayout form;
     private boolean ready;
@@ -113,7 +116,7 @@ public final class WriteActivity extends Activity {
                     if (text.getText().toString().trim().length()==0) { message("请先输入文字"); return; }
                     start(Task.SEND);
                 } else if (!ready) {
-                    start(saved().length()>0 ? Task.RESTORE : Task.CHALLENGE);
+                    start(webSession!=null || saved().length()>0 ? Task.RESTORE : Task.CHALLENGE);
                 } else {
                     if (email.getText().toString().trim().length()==0 || password.length()==0 || answer.length()==0) {
                         message("请填写邮箱、密码和验证码"); return;
@@ -124,6 +127,9 @@ public final class WriteActivity extends Activity {
         });
         change = button("换一张验证码",false,new View.OnClickListener() {
             public void onClick(View v) { start(Task.CHALLENGE); }
+        });
+        webLogin = button("使用 Bangumi 网页登录",false,new View.OnClickListener() {
+            public void onClick(View v) { openLoginPage(); }
         });
         logout = button("退出登录",false,new View.OnClickListener() {
             public void onClick(View v) {
@@ -141,11 +147,12 @@ public final class WriteActivity extends Activity {
     }
     private void render() {
         boolean logged=current!=null;
-        boolean restore=!logged && saved().length()>0;
+        boolean restore=!logged && (webSession!=null || saved().length()>0);
         boolean login=!logged && !restore;
         for (View v : new View[]{email,password,image,answer,remember,change})
             v.setVisibility(login ? View.VISIBLE : View.GONE);
         logout.setVisibility(login ? View.GONE : View.VISIBLE);
+        webLogin.setVisibility(login && Build.VERSION.SDK_INT>=21 ? View.VISIBLE : View.GONE);
         text.setVisibility(logged ? View.VISIBLE : View.GONE);
         heading.setText(logged ? "发言  ·  "+current.name : "登录 Bangumi");
         submit.setText(logged ? "发送到聊天室" : restore ? "重试恢复" : ready ? "登录" : "重新获取验证码");
@@ -156,7 +163,7 @@ public final class WriteActivity extends Activity {
         }
     }
     private void lock(boolean busy) {
-        for (View v : new View[]{image,answer,remember,submit,change,logout,text}) v.setEnabled(!busy);
+        for (View v : new View[]{image,answer,remember,submit,change,logout,text,webLogin}) v.setEnabled(!busy);
         email.setEnabled(running!=Task.LOGIN); password.setEnabled(running!=Task.LOGIN);
     }
     private final Runnable timeout = new Runnable() {
@@ -170,7 +177,8 @@ public final class WriteActivity extends Activity {
         running=task;
         final Site.Session chosen=current;
         if (task==Task.SEND) postingUid=chosen.uid;
-        final String stored=saved();
+        final String stored=webSession==null ? saved() : webSession;
+        failure=null;
         final String address=email.getText().toString();
         final String secret=task==Task.LOGIN ? password.getText().toString() : "";
         final String code=answer.getText().toString();
@@ -223,6 +231,16 @@ public final class WriteActivity extends Activity {
                     else result=site.post(body);
                     done(task,ok,bitmap,result,false);
                 } catch (Exception e) {
+                    String phase=site==null ? "连接站点" : site.stage;
+                    int status=site==null ? 0 : site.status;
+                    String reason=status >= 300 ? "HTTP "+status :
+                        e instanceof java.net.UnknownHostException ? "域名解析失败" :
+                        e instanceof InterruptedIOException || (wire!=null && wire.cancelled()) ? "连接超时" :
+                        e instanceof EOFException || e instanceof java.net.SocketException ||
+                            e.getClass().getSimpleName().equals("TlsNoCloseNotifyException") ? "连接中断" :
+                        e.getClass().getSimpleName().startsWith("Tls") ? "安全连接失败" :
+                        status==200 ? "未识别站点返回内容" : "未收到完整响应";
+                    failure=phase+"失败（"+reason+"）";
                     done(task,false,null,null,true);
                 } catch (LinkageError incompatible) {
                     done(task,false,null,null,true);
@@ -260,21 +278,78 @@ public final class WriteActivity extends Activity {
                     return;
                 }
                 if (ok) {
-                    save(site.session,task==Task.RESTORE || remember.isChecked());
+                    save(site.session,(task==Task.RESTORE && webSession==null) || remember.isChecked());
+                    webSession=null;
                     email.setText(""); answer.setText(""); image.setImageDrawable(null);
                     render(); text.requestFocus();
                     return;
                 }
                 ready=false;
                 if (networkError) {
+                    if (task==Task.LOGIN && site!=null) webSession=site.pendingSession();
                     closeWire(); site=null;
-                    render(); message("连接失败，请检查网络和日期后重试");
+                    image.setImageDrawable(null); answer.setText("");
+                    render(); message(failure==null ? "系统组件不兼容" :
+                        webSession==null ? failure : failure+"，可重试确认，无需再输密码");
                 } else {
+                    webSession=null;
                     save(null,false); render(); start(Task.CHALLENGE);
                     message(task==Task.LOGIN ? "登录未成功，请检查邮箱、密码和验证码" : "请重新登录");
                 }
             }
         });
+    }
+
+    private void openLoginPage() {
+        if (running!=null || destroyed || Build.VERSION.SDK_INT<21) return;
+        password.setText(""); answer.setText(""); image.setImageDrawable(null);
+        ready=false; closeWire(); site=null; render();
+        final android.app.Dialog dialog=new android.app.Dialog(this,android.R.style.Theme_Light_NoTitleBar);
+        try {
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            final WebView browser=new WebView(this);
+            final CookieManager cookies=CookieManager.getInstance();
+            cookies.removeAllCookie();
+            browser.getSettings().setAllowFileAccess(false);
+            browser.getSettings().setSavePassword(false);
+            browser.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+            browser.getSettings().setJavaScriptEnabled(true);
+            browser.getSettings().setDomStorageEnabled(true);
+            browser.setWebViewClient(new WebViewClient() {
+                private boolean allowed(String url) {
+                    try {
+                        java.net.URI uri=new java.net.URI(url);
+                        return "https".equals(uri.getScheme()) && "bgm.tv".equalsIgnoreCase(uri.getHost())
+                            && uri.getUserInfo()==null && (uri.getPort()==-1 || uri.getPort()==443);
+                    } catch (Exception invalid) { return false; }
+                }
+                @Override public boolean shouldOverrideUrlLoading(WebView view,String url) {
+                    return !allowed(url);
+                }
+                @Override public void onPageFinished(WebView view,String url) {
+                    if (!dialog.isShowing() || destroyed || !allowed(url)) return;
+                    String session=cookies.getCookie("https://bgm.tv/dollars");
+                    if (session==null || !session.matches("(?s)(?:.*;\\s*)?chii_auth=[^;]+.*")) return;
+                    webSession=session;
+                    dialog.dismiss();
+                    render();
+                    start(Task.RESTORE);
+                }
+            });
+            dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+                public void onDismiss(DialogInterface ignored) {
+                    browser.stopLoading(); browser.clearHistory(); browser.clearCache(true);
+                    cookies.removeAllCookie();
+                    browser.destroy();
+                }
+            });
+            dialog.setContentView(browser);
+            dialog.show();
+            browser.loadUrl("https://bgm.tv/login");
+        } catch (RuntimeException unavailable) {
+            dialog.dismiss();
+            message("系统网页组件不可用，请使用验证码登录");
+        }
     }
 
     private long postingUid;

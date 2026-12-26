@@ -31,6 +31,25 @@ public class Probe {
         String ok = "HTTP/1.1 302 Found\r\nLocation: /login?ref=x\r\nSet-Cookie: chii_auth=TestOnly;\r\nContent-Length: 0\r\n\r\n";
         Transport.Reply moved = Transport.response(new ByteArrayInputStream(Transport.ascii(ok)),true);
         check(moved.cookies.get(0).contains("TestOnly") && Site.outcome(moved)==Site.Result.EXPIRED);
+        Transport.Reply noLength = Transport.response(new ByteArrayInputStream(Transport.ascii(
+            "HTTP/1.1 302 Found\r\nLocation: /\r\nSet-Cookie: chii_auth=TestOnly; Path=/\r\n\r\n")),true);
+        check(noLength.code==302 && !noLength.reusable && noLength.cookies.size()==1);
+        int[] logins={0};
+        Site fallback=new Site((path,form,cookies)->{
+            if (path.equals("/login")) return reply(200,"<form action='/FollowTheRabbit'><input name='formhash' value='12345678'><input name='captcha_challenge_field'></form>");
+            if (path.startsWith("/signup/captcha?")) {
+                Transport.Reply gif=reply(200,"GIF-test-only");
+                gif.type="image/gif"; return gif;
+            }
+            if (path.equals("/FollowTheRabbit")) { logins[0]++; return noLength; }
+            check(cookies.equals("chii_auth=TestOnly") && form==null);
+            if (path.equals("/dollars")) throw new EOFException();
+            check(path.equals("/"));
+            return reply(200,"var CHOBITS_UID = 42, CHOBITS_USERNAME = 'Test';");
+        },null);
+        fallback.challenge();
+        check(fallback.login("a@example.invalid","test","sample") && logins[0]==1 && fallback.session.uid==42);
+        System.out.println("Lengthless redirect and fallback verification without replay OK");
         moved.location="https://example.com/login";
         check(Site.outcome(moved)==Site.Result.UNKNOWN);
         check(Site.outcome(reply(401,""))==Site.Result.EXPIRED);
