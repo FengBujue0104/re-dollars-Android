@@ -47,7 +47,7 @@ try {
     }
     Get-VerifiedFile 'https://repo.maven.apache.org/maven2/org/json/json/20250517/json-20250517.jar' "$Cache/test-json.jar" '3EA61B2A06E31EDF1C91134FE9106B0EBB16628BE169F3DB75BC7A2B06B45796'
     New-Item -ItemType Directory -Force "$out/assets","$out/res/drawable-mdpi","$out/dex","$out/classes" | Out-Null
-    # Refresh CA data from this JDK every time, independently of bytecode caching.
+    if ((Get-FileHash tools/public-roots.bin).Hash -ne '9A01802E752B069BDB18F6B690DD39FD5FEF5B943B6F34913D60C465147279F0') { throw 'Root bundle mismatch' }
     if ($RebuildLibraries -or !(Test-Path "$out/relocated.jar")) { & java tools/Prepare.java $out @jars }
     else { & java tools/Prepare.java $out }
     & java -cp $jars[0] org.bouncycastle.LICENSE | Set-Content "$out/assets/BC-LICENSE.txt" -Encoding utf8

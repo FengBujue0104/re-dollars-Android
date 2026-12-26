@@ -1,4 +1,4 @@
-val buildLegacy by tasks.registering(Exec::class) {
+val buildLegacy = tasks.register<Exec>("buildLegacy") {
     workingDir(rootDir)
     commandLine("pwsh", "-NoProfile", "-File", "legacy/build.ps1", "-UnsignedRelease")
 }

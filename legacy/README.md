@@ -58,7 +58,7 @@ adb -s $device shell am instrument -w -e mode online mk.ry.redollars.legacy.debu
 
 公开消息来自 `https://rd.ry.mk/api/v1/messages`，登录、验证码和文字发送只访问 `https://bgm.tv`。两个域名不共享 Cookie。只声明网络权限。使用 Bouncy Castle 的 TLS 1.2 / 1.3 客户端，校验 PKIX 证书链、证书用途、有效期和 DNS SAN，要求主机名精确匹配。不固定叶子证书，不跳过证书检查，不回退到明文，也不跟随重定向。响应体上限为 512 KiB。连续翻页时复用已验证的连接，空闲 25 秒后关闭，退到后台时关闭空闲连接并停止轮询。
 
-每次构建从当前 JDK 的 `cacerts` 导出带 `[jdk]` 标记的公共 CA。旧设备不会自行收到这份根证书库的更新，应使用维护中的 JDK 定期重建。新证书链需要未收录的根、服务端只提供通配符证书或手机时间错误，都可能造成连接失败。未启用在线吊销查询。
+使用 Temurin 21.0.13.1 的 117 张公共根证书。维护时在 legacy 目录执行 `java tools/Prepare.java --export-roots`，从干净的 JDK cacerts 中导出带 [jdk] 标记的公共 CA，复核后更新 build.ps1 中的 SHA-256。旧设备不会自行收到这份根证书库的更新，应使用维护中的 JDK 定期重建。新证书链需要未收录的根、服务端只提供通配符证书或手机时间错误，都可能造成连接失败。未启用在线吊销查询。
 
 `tools/Prepare.java` 将打包的 BC 类移到独立命名空间，避免旧系统内置的同名类干扰。升级依赖时同步更新构建脚本中的版本与校验值，使用 `-RebuildLibraries` 并重跑联网和 API 10 检查。D8 可能报告平台缺少 `PKIXRevocationChecker`。应用明确调用兼容旧 Java 的 `PKIXCertPathValidatorSpi`，未使用依赖该类的 Java 8 吊销检查器。
 

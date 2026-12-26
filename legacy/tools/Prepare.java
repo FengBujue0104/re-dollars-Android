@@ -15,24 +15,28 @@ public class Prepare {
     }
     public static void main(String[] args) throws Exception {
         Path out = Paths.get(args[0]);
-        Files.createDirectories(out.resolve("assets"));
-        KeyStore roots = KeyStore.getInstance("JKS");
-        try (InputStream in = Files.newInputStream(Paths.get(System.getProperty("java.home"),"lib","security","cacerts"))) {
-            roots.load(in, "changeit".toCharArray());
-        }
-        try (DataOutputStream data = new DataOutputStream(Files.newOutputStream(out.resolve("assets/roots.bin")))) {
-            int count = 0;
-            for (String alias : Collections.list(roots.aliases())) {
-                if (!alias.contains("[jdk]") || !roots.isCertificateEntry(alias)) continue;
-                X509Certificate x = (X509Certificate)roots.getCertificate(alias);
-                if (x.getBasicConstraints() < 0) continue;
-                write(data, x.getSubjectX500Principal().getEncoded());
-                write(data, x.getEncoded());
-                count++;
+
+        if (args[0].equals("--export-roots")) {
+            KeyStore roots = KeyStore.getInstance("JKS");
+            try (InputStream in = Files.newInputStream(Paths.get(System.getProperty("java.home"),"lib","security","cacerts"))) {
+                roots.load(in, "changeit".toCharArray());
             }
-            if (count == 0) throw new IllegalStateException("No public [jdk] roots in this JDK");
-            System.out.println("Bundled JDK public roots: " + count);
+            try (DataOutputStream data = new DataOutputStream(Files.newOutputStream(Paths.get("tools/public-roots.bin")))) {
+                int count = 0;
+                for (String alias : Collections.list(roots.aliases())) {
+                    if (!alias.contains("[jdk]") || !roots.isCertificateEntry(alias)) continue;
+                    X509Certificate x = (X509Certificate)roots.getCertificate(alias);
+                    if (x.getBasicConstraints() < 0) continue;
+                    write(data, x.getSubjectX500Principal().getEncoded());
+                    write(data, x.getEncoded());
+                    count++;
+                }
+                if (count == 0) throw new IllegalStateException("No public [jdk] roots in this JDK");
+                System.out.println("Bundled JDK public roots: " + count);
+            }
+            return;
         }
+        Files.copy(Paths.get("tools/public-roots.bin"),out.resolve("assets/roots.bin"),StandardCopyOption.REPLACE_EXISTING);
         if (args.length == 1) return;
         try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(out.resolve("relocated.jar")))) {
             for (int i=1; i<args.length; i++) {
