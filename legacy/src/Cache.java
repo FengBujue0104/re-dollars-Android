@@ -6,12 +6,15 @@ import android.database.sqlite.*;
 import java.util.*;
 
 final class Cache extends SQLiteOpenHelper {
-    Cache(Context ctx) { super(ctx, "reader.db", null, 1); }
+    Cache(Context ctx) { super(ctx, "reader.db", null, 2); }
     public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE feed (id INTEGER PRIMARY KEY, time INTEGER, author TEXT, body TEXT)");
+        db.execSQL("CREATE TABLE feed (id INTEGER PRIMARY KEY, time INTEGER, author TEXT, body TEXT, uid INTEGER DEFAULT 0, reply INTEGER DEFAULT 0)");
     }
     public void onUpgrade(SQLiteDatabase db, int from, int to) {
-        throw new IllegalStateException();
+        if (from < 2) {
+            db.execSQL("ALTER TABLE feed ADD COLUMN uid INTEGER DEFAULT 0");
+            db.execSQL("ALTER TABLE feed ADD COLUMN reply INTEGER DEFAULT 0");
+        }
     }
     List<Feed> readIfAvailable() {
         try { return read(); }
@@ -22,7 +25,7 @@ final class Cache extends SQLiteOpenHelper {
         Cursor cursor = getReadableDatabase().rawQuery("SELECT * FROM feed ORDER BY id ASC", null);
         try {
             while (cursor.moveToNext()) rows.add(new Feed(cursor.getLong(0),cursor.getLong(1),
-                cursor.getString(2),cursor.getString(3)));
+                cursor.getString(2),cursor.getString(3),cursor.getLong(4),cursor.getLong(5),null,""));
         } finally { cursor.close(); }
         return rows;
     }
@@ -40,8 +43,8 @@ final class Cache extends SQLiteOpenHelper {
                     db.delete("feed",null,null);
             }
             for (Feed row : incoming) {
-                db.execSQL("INSERT OR REPLACE INTO feed VALUES (?, ?, ?, ?)",
-                    new Object[]{row.id, row.seconds, row.author, row.body});
+                db.execSQL("INSERT OR REPLACE INTO feed VALUES (?, ?, ?, ?, ?, ?)",
+                    new Object[]{row.id, row.seconds, row.author, row.body, row.uid, row.reply});
             }
             db.execSQL("DELETE FROM feed WHERE id NOT IN (SELECT id FROM feed ORDER BY id DESC LIMIT " + Feed.MAX + ")");
             db.setTransactionSuccessful();

@@ -31,6 +31,28 @@ final class Transport implements Site.Endpoint {
         this.proxy = proxy;
     }
 
+    Transport(byte[] roots, URI uri, Proxy proxy) throws IOException {
+        if (!Media.allowed(uri)) throw new IOException("Image origin");
+        this.roots=roots; this.proxy=proxy; host=uri.getHost();
+    }
+
+    Reply transfer(URI uri,File file,String mime,OutputStream target) throws Exception {
+        if (!Media.allowed(uri) || !host.equals(uri.getHost())) throw new IOException("Origin");
+        try {
+            connectTls();
+            OutputStream out=channel.getOutputStream();
+            if (file!=null) {
+                if (!Media.UPLOAD.equals(uri)) throw new IOException("Upload origin");
+                Media.post(out,file,mime);
+            } else {
+                String path=uri.toASCIIString().substring(8+host.length());
+                out.write(ascii("GET "+path+" HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\nAccept-Encoding: identity\r\n\r\n"));
+            }
+            out.flush();
+            return response(channel.getInputStream(),true,target,file==null ? Media.MAX : 32768);
+        } finally { disconnect(); }
+    }
+
     boolean cancelled() { return stopped; }
     void cancel() {
         stopped = true;
@@ -46,6 +68,70 @@ final class Transport implements Site.Endpoint {
     String load(long before) throws IOException {
         if (!HOST.equals(host)) throw new IOException("Origin");
         return call(feedPath(before), null, "").text();
+    }
+
+    boolean react(long id, long uid, String name, String emoji) throws Exception {
+        if (!HOST.equals(host) || id<=0 || uid<=0) throw new IOException("Reaction");
+        String json = new org.json.JSONObject().put("user_id",uid).put("nickname",name).put("emoji",emoji).toString();
+        Reply result=call("/api/v1/messages/"+id+"/reactions",json,"");
+        return result.code==200 && new org.json.JSONObject(result.text()).optBoolean("status");
+    }
+
+    String newer(long id) throws IOException {
+        if (!HOST.equals(host) || id<=0) throw new IOException("Cursor");
+        return call("/api/v1/messages?since_db_id="+id+"&limit=30",null,"").text();
+    }
+
+    // The local window holds at most 150 messages. If the gap exceeds it, start
+    // a new latest window rather than creating a discontinuous timeline.
+    boolean catchUp(long cursor,List<Feed> result) throws Exception {
+        if (cursor>0) {
+            for (int i=0;i<5;i++) {
+                List<Feed> batch=Feed.parse(newer(cursor));
+                if (batch.isEmpty()) return false;
+                if (batch.get(0).id<=cursor) throw new IOException("Cursor did not advance");
+                result.addAll(batch);
+                cursor=batch.get(batch.size()-1).id;
+                if (batch.size()<30) return false;
+            }
+        }
+        result.clear();
+        result.addAll(Feed.parse(load(0)));
+        return true;
+    }
+
+    String notices(long uid) throws IOException {
+        if (!HOST.equals(host) || uid<=0) throw new IOException("Session");
+        return call("/api/v1/notifications?uid="+uid,null,"").text();
+    }
+
+    void readNotice(long uid,long id) throws IOException {
+        if (!HOST.equals(host) || uid<=0 || id<=0) throw new IOException("Session");
+        call("/api/v1/notifications/"+id+"/read","{\"uid\":"+uid+"}","");
+    }
+
+    // Dedicated socket, same TLS validation and fixed origin as the reader.
+    LiveSocket openLive() throws Exception {
+        if (!HOST.equals(host) || stopped) throw new IOException("Origin");
+        Socket s=connectTls();
+        LiveSocket live=new LiveSocket(channel.getInputStream(),channel.getOutputStream());
+        live.upgrade();
+        s.setSoTimeout(60000);
+        return live;
+    }
+
+    private Socket connectTls() throws Exception {
+        disconnect();
+        channel=null;
+        CertificateFactory.getInstance("X.509", Certificates.PROVIDER);
+        Socket s = proxy==Proxy.NO_PROXY ? new Socket() : new Socket(proxy);
+        socket=s;
+        if (stopped) throw new InterruptedIOException();
+        s.connect(proxy==Proxy.NO_PROXY ? new InetSocketAddress(host,443) :
+            InetSocketAddress.createUnresolved(host,443),10000);
+        s.setSoTimeout(15000);
+        handshake(s);
+        return s;
     }
 
     private static String feedPath(long before) {
@@ -151,7 +237,7 @@ final class Transport implements Site.Endpoint {
 
     private Reply exchange(String path, String form, String cookies) throws IOException {
         OutputStream out = channel.getOutputStream();
-        out.write(ascii(httpRequest(host, path, form, cookies)));
+        out.write(httpRequest(host, path, form, cookies).getBytes("UTF-8"));
         out.flush();
         Reply reply = response(channel.getInputStream(), SITE.equals(host));
         lastUse = System.nanoTime();
@@ -163,8 +249,8 @@ final class Transport implements Site.Endpoint {
         boolean site = SITE.equals(host);
         boolean post = form != null;
         boolean message = path.equals("/dollars?ajax=1");
-        String fields = site ? "User-Agent: Mozilla/5.0 (Linux; Android) ReDollarsLegacy/0.2\r\n" :
-            "User-Agent: ReDollarsLegacy/0.2\r\n";
+        String fields = site ? "User-Agent: Mozilla/5.0 (Linux; Android) ReDollarsLegacy/0.4\r\n" :
+            "User-Agent: ReDollarsLegacy/0.4\r\n";
         if (site) {
             if (cookies.length() > 0) fields += "Cookie: " + cookies + "\r\n";
             if (post || path.startsWith("/signup/"))
@@ -172,6 +258,12 @@ final class Transport implements Site.Endpoint {
             if (message) fields += "X-Requested-With: XMLHttpRequest\r\n";
             if (post) fields += "Origin: https://bgm.tv\r\nContent-Type: application/x-www-form-urlencoded\r\n" +
                 "Content-Length: " + ascii(form).length + "\r\n";
+        }
+        if (!site && post) {
+            try {
+                fields += "Content-Type: application/json; charset=utf-8\r\nContent-Length: " +
+                    form.getBytes("UTF-8").length + "\r\n";
+            } catch (UnsupportedEncodingException impossible) { throw new AssertionError(impossible); }
         }
         return (post ? "POST " : "GET ") + path + " HTTP/1.1\r\nHost: " + host + "\r\n" + fields +
             "Accept: " + (site && !message ? "*/*" : "application/json") +
@@ -225,7 +317,8 @@ final class Transport implements Site.Endpoint {
         boolean match = false;
         Collection<List<?>> sans = leaf.getSubjectAlternativeNames();
         if (sans != null) for (List<?> san : sans) {
-            if (Integer.valueOf(2).equals(san.get(0)) && host.equalsIgnoreCase((String)san.get(1))) match = true;
+            if (Integer.valueOf(2).equals(san.get(0)) && (host.equalsIgnoreCase((String)san.get(1)) ||
+                ("lain.bgm.tv".equals(host) && "*.bgm.tv".equalsIgnoreCase((String)san.get(1))))) match = true;
         }
         if (!match) throw new CertificateException("DNS");
         PKIXParameters params = new PKIXParameters(trusted);
@@ -234,7 +327,7 @@ final class Transport implements Site.Endpoint {
         new org.bouncycastle.jce.provider.PKIXCertPathValidatorSpi().engineValidate(cf.generateCertPath(path), params);
     }
 
-    private static String line(InputStream in) throws IOException {
+    static String line(InputStream in) throws IOException {
         StringBuilder b = new StringBuilder();
         for (int i=0; i<8192; i++) {
             int c = in.read();
@@ -267,6 +360,10 @@ final class Transport implements Site.Endpoint {
     }
 
     static Reply response(InputStream in, boolean site) throws IOException {
+        return response(in,site,null,LIMIT);
+    }
+
+    static Reply response(InputStream in,boolean site,OutputStream target,int limit) throws IOException {
         String status = line(in);
         if (!status.matches("HTTP/1\\.[01] [1-5][0-9]{2}( .*)?")) throw new IOException("HTTP");
         int code = Integer.parseInt(status.substring(9,12));
@@ -310,7 +407,9 @@ final class Transport implements Site.Endpoint {
                 headers.type=type;
                 return headers;
             }
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ByteArrayOutputStream memory = new ByteArrayOutputStream();
+            OutputStream out=target==null ? memory : target;
+            int received=0;
             byte[] buf = new byte[4096];
             frames: for (int i=0; ; i++) {
                 if (i >= 2048) throw new IOException("Too many chunks");
@@ -328,17 +427,17 @@ final class Transport implements Site.Endpoint {
                         }
                     }
                 }
-                if (n < 0 || n > LIMIT - out.size()) throw new IOException("Length");
+                if (n < 0 || n > limit - received) throw new IOException("Length");
                 while (n > 0) {
                     int count = in.read(buf, 0, Math.min(buf.length, n));
                     if (count < 0) throw new EOFException();
                     out.write(buf, 0, count);
-                    n -= count;
+                    received+=count; n -= count;
                 }
                 if (!chunked) break;
                 if (line(in).length() != 0) throw new IOException("Chunk");
             }
-            Reply reply = new Reply(code, out.toByteArray(), reuse);
+            Reply reply = new Reply(code, memory.toByteArray(), reuse);
             reply.cookies.addAll(cookies);
             reply.location = location;
             reply.type = type;

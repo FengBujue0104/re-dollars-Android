@@ -33,3 +33,8 @@
 -dontwarn java.lang.management.**
 -dontwarn sun.**
 -dontwarn org.legacycrypto.**
+
+-keep class mk.ry.redollars.legacy.LiveSocket { *; }
+-keep class mk.ry.redollars.legacy.Notice { *; }
+
+-keep class mk.ry.redollars.legacy.Media { *; }

@@ -4,13 +4,25 @@ import java.util.*;
 import java.util.regex.*;
 import org.json.*;
 
-/** Plain text only. Neither original_content nor embedded resources are stored. */
+/** Only the plain text projection is written to the message cache. */
 final class Feed {
     static final int MAX = 150;
+    java.net.URI avatar;
+    List<java.net.URI> images=Collections.emptyList();
     final long id, seconds;
-    final String author, body;
+    final String author, body, markup, reactions;
+    final long uid, reply;
+    static final String HIDDEN = "［遮罩消息已隐藏］";
 
     Feed(long id, long seconds, String author, String body) {
+        this(id, seconds, author, body, 0, 0, null, "");
+    }
+
+    Feed(long id, long seconds, String author, String body, long uid, long reply, String markup, String reactions) {
+        this.uid = uid;
+        this.reply = reply;
+        this.markup = markup;
+        this.reactions = reactions;
         this.id = id;
         this.seconds = seconds;
         this.author = author;
@@ -30,8 +42,41 @@ final class Feed {
         return s.substring(0, end >= '\ud800' && end <= '\udbff' ? limit-1 : limit) + "…";
     }
 
+    String quote() { return "[quote=" + id + "][/quote]"; }
+    String mention() {
+        String name = author.replace('[','［').replace(']','］').replace('\n',' ').replace('\r',' ');
+        return uid > 0 ? "[user="+uid+"]"+name+"[/user] " : "@"+name+" ";
+    }
+    boolean matches(String query) {
+        return query.length()==0 || author.toLowerCase(Locale.US).contains(query)
+            || body.toLowerCase(Locale.US).contains(query) || ("#"+id).equals(query);
+    }
+
+    // Treat the entire message as private even for malformed/nested mask tags.
+    boolean masked() { return markup != null && mask.matcher(markup).find(); }
+    String visibleMarkup(boolean reveal) {
+        if (markup == null || (!reveal && masked())) return body;
+        return maskTags.matcher(markup).replaceAll("");
+    }
+    private static final Pattern maskTags = Pattern.compile("(?i)\\[\\s*/?\\s*(?:mask|spoiler)\\b[^\\]]*\\]");
+    private static String reactions(JSONArray a) {
+        if (a==null) return "";
+        Map<String,Integer> counts = new LinkedHashMap<String,Integer>();
+        for (int i=0;i<a.length() && i<300;i++) {
+            JSONObject r=a.optJSONObject(i);
+            if (r==null) continue;
+            String e=r.optString("emoji","");
+            if (e.length()==0 || e.length()>16 || e.contains("\n")) continue;
+            Integer n=counts.get(e);
+            if (n!=null || counts.size()<8) counts.put(e,n==null ? 1 : n+1);
+        }
+        StringBuilder result=new StringBuilder();
+        for (String e: counts.keySet()) result.append(e).append(" ×").append(counts.get(e)).append("  ");
+        return result.toString().trim();
+    }
+
     static String text(String value) {
-        if (mask.matcher(value).find()) return "［遮罩消息已隐藏］";
+        if (mask.matcher(value).find()) return HIDDEN;
         String s = media.matcher(shorten(value,8192)).replaceAll("［媒体］");
         s = mention.matcher(s).replaceAll("@");
         s = style.matcher(s).replaceAll("").trim();
@@ -50,6 +95,10 @@ final class Feed {
             String author = obj.isNull("nickname") ? "" : obj.optString("nickname", "").trim();
             if (author.length() == 0) author = "#" + obj.optLong("uid");
             author = shorten(author,60);
+            boolean plain = !obj.optBoolean("is_deleted") && !obj.optBoolean("is_html");
+            String raw = plain && !obj.isNull("message") ? obj.optString("message","") : "";
+            String markup = plain && raw.length()<=4096 ? media.matcher(raw).replaceAll("［媒体］") : null;
+            if (markup!=null && mask.matcher(raw).find() && !mask.matcher(markup).find()) markup=null;
             String body = obj.optBoolean("is_deleted") ? "［消息已删除］" :
                 obj.optBoolean("is_html") ? "［网页消息］" :
                 text(obj.isNull("message") ? "" : obj.optString("message",""));
@@ -57,11 +106,30 @@ final class Feed {
                 JSONObject quote = obj.optJSONObject("reply_details");
                 String target = quote == null || quote.isNull("nickname") ? "" :
                     quote.optString("nickname","").replace('\r',' ').replace('\n',' ').trim();
-                body = "回复" + (target.length() == 0 ? "" : " " + shorten(target,30)) + "：" + body;
+                String prefix = "回复" + (target.length() == 0 ? "" : " " + shorten(target,30)) + "：";
+                body = prefix + body;
+                if (markup!=null) markup = prefix + markup;
             }
-            rows.add(new Feed(id, time, author, body));
+            Feed row=new Feed(id, time, author, body, obj.optLong("uid"), plain ? obj.optLong("reply_to_id") : 0,
+                markup, plain ? reactions(obj.optJSONArray("reactions")) : "");
+            if (plain && !obj.isNull("avatar")) row.avatar=Media.avatar(obj.optString("avatar",""));
+            if (markup!=null) row.images=Media.extract(raw);
+            rows.add(row);
         }
         return merge(Collections.<Feed>emptyList(), rows, false);
+    }
+
+    // Keep rich content only for rows still present in the bounded database window.
+    static List<Feed> hydrate(List<Feed> cached, List<Feed> previous, List<Feed> page) {
+        Map<Long,Feed> live = new HashMap<Long,Feed>();
+        for (Feed f: previous) live.put(f.id,f);
+        for (Feed f: page) live.put(f.id,f);
+        List<Feed> result = new ArrayList<Feed>();
+        for (Feed f: cached) {
+            Feed row = live.get(f.id);
+            result.add(row!=null && row.uid==f.uid && row.body.equals(f.body) ? row : f);
+        }
+        return result;
     }
 
     static List<Feed> merge(List<Feed> first, List<Feed> incoming, boolean older) {

@@ -139,6 +139,34 @@ public class Probe {
         System.out.println("Certificate checks OK: valid chain, wrong name, missing issuer");
     }
     public static void main(String[] args) throws Exception {
+        check(Media.parse("http://up.ry.mk/a")==null && Media.parse("https://up.ry.mk@localhost/a")==null);
+        check(Media.parse("https://up.ry.mk:8443/a")==null && Media.parse("https://up.ry.mk/a\r\nX:bad")==null);
+        check(Media.sample(4000,3000,640)==8 && Media.sample(72,60,72)==1);
+        check(Media.extract("(bgm67)(bgm01)(bgm02)(bgm03)").size()==3);
+        Feed photo=Feed.parse("[{\"id\":1,\"timestamp\":2,\"avatar\":\"1.jpg\",\"message\":\"[mask][img]https://up.ry.mk/a.jpg[/img][/mask]\"}]").get(0);
+        check(photo.masked() && photo.images.size()==1 && photo.avatar!=null && !photo.body.contains("a.jpg"));
+        check(Media.result(new org.json.JSONObject("{\"data\":{\"links\":{\"url\":\"/test.jpg\"}}}")).toString().equals("https://up.ry.mk/test.jpg"));
+        ByteArrayOutputStream mediaOut=new ByteArrayOutputStream();
+        String data="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n";
+        check(Transport.response(new ByteArrayInputStream(Transport.ascii(data)),true,mediaOut,4).bytes.length==0);
+        check("abcd".equals(mediaOut.toString("UTF-8")));
+        try { Transport.response(new ByteArrayInputStream(Transport.ascii(data)),true,mediaOut,3); throw new AssertionError(); }
+        catch (IOException expected) {}
+        File temp=File.createTempFile("multipart",".png");
+        try {
+            Files.write(temp.toPath(),new byte[]{1,2,3});
+            mediaOut.reset();
+            Media.post(mediaOut,temp,"image/png");
+            String req=mediaOut.toString("US-ASCII");
+            check(req.contains("name=\"image\"") && !req.contains("Cookie:") && !req.contains("Authorization:"));
+            check(req.contains("Content-Length: "+(req.length()-req.indexOf("\r\n\r\n")-4)+"\r\n"));
+        } finally { temp.delete(); }
+        for (int i=0;i<10000;i++) {
+            check(Media.sample(32768,1024,640)==64);
+            check(Media.extract("[img]https://up.ry.mk/a.jpg[/img](bgm67)(bgm03)").size()==3);
+        }
+        try { Media.sample(30000,30000,72); throw new AssertionError(); } catch (IOException expected) {}
+        System.out.println("media checks passed");
         String ok = "HTTP/1.1 200 OK\r\n";
         check(parse(ok+"Content-Length: 2\r\n\r\n[]").equals("[]"));
         check(parse(ok+"Transfer-Encoding: chunked\r\n\r\n1\r\n[\r\n1\r\n]\r\n0\r\n\r\n").equals("[]"));
@@ -175,8 +203,41 @@ public class Probe {
         for (int i=1; i<=200; i++) many.add(new Feed(i,i,"a","b"));
         check(Feed.merge(items,many,false).get(0).id==51);
         check(Feed.merge(items,many,true).get(149).id==150);
-        System.out.println("Feed tests passed");
+        check(reply.uid==9 && reply.reply==7 && reply.quote().equals("[quote=1][/quote]"));
+        check(reply.mention().equals("[user=9]#9[/user] "));
+        Feed masked = Feed.parse("[{\"id\":31,\"uid\":\"42\",\"nickname\":\"[a]\",\"timestamp\":3,\"message\":\"[mask][spoiler]private[/spoiler][/mask]\",\"reactions\":[{\"emoji\":\"👍\"},{\"emoji\":\"👍\"}]}]").get(0);
+        check(masked.masked() && !masked.matches("private") && masked.matches("#31"));
+        check(!masked.visibleMarkup(false).contains("private") && masked.visibleMarkup(true).equals("private"));
+        check(masked.mention().equals("[user=42]［a］[/user] "));
+        check(masked.reactions.equals("👍 ×2"));
+        Feed cached = new Feed(31,3,"[a]",masked.body,42,0,null,"");
+        check(!cached.masked() && !cached.visibleMarkup(true).contains("private"));
+        check(Feed.hydrate(List.of(cached),List.of(),List.of(masked)).get(0)==masked);
+        Feed removed = new Feed(31,3,"[a]","［消息已删除］",42,0,null,"");
+        check(Feed.hydrate(List.of(removed),List.of(masked),List.of()).get(0)==removed);
+        String json="{\"nickname\":\"文字\",\"emoji\":\"👍\"}";
+        String post=Transport.httpRequest(Transport.HOST,"/api/v1/messages/31/reactions",json,"not-for-backend");
+        check(post.contains("Content-Type: application/json") && !post.contains("Cookie:"));
+        check(post.contains("Content-Length: "+json.getBytes("UTF-8").length+"\r\n") && post.endsWith(json));
+        System.out.println("Feed, cache overlay, masks, mentions and reaction encoding passed");
         accountTests();
+        check(LiveSocket.accept("dGhlIHNhbXBsZSBub25jZQ==").equals("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
+        ByteArrayOutputStream frames=new ByteArrayOutputStream();
+        LiveSocket stream=new LiveSocket(new ByteArrayInputStream(new byte[]{
+            1,1,'a',(byte)137,1,'p',(byte)128,1,'b'}),frames);
+        check(stream.read().equals("ab"));
+        byte[] pong=frames.toByteArray();
+        check(pong.length==7 && pong[0]==(byte)138 && pong[1]==(byte)129 && (pong[2]^pong[6])=='p');
+        for(byte[] invalid:new byte[][]{{(byte)128,0},{(byte)129,(byte)128},{9,0},
+            {(byte)129,127,0,0,0,0,0,2,0,1},{(byte)129,1,(byte)255}}) {
+            try { new LiveSocket(new ByteArrayInputStream(invalid),frames).read(); throw new AssertionError(); }
+            catch(IOException expected) {}
+        }
+        List<Notice> alerts=Notice.parse("{\"status\":true,\"notifications\":[{\"id\":22,\"message_id\":\"111\",\"type\":\"reply\",\"message\":{\"uid\":\"43\",\"nickname\":\"test\",\"content\":\"[mask]secret[/mask]\"}}]}");
+        check(alerts.size()==1 && alerts.get(0).uid==43 && alerts.get(0).message==111);
+        check(!alerts.get(0).label.contains("secret"));
+        System.out.println("Notification parsing and masking OK");
+        System.out.println("WebSocket framing, fragmentation, ping and limits OK");
         if (args.length < 2) return;
         byte[] roots = Files.readAllBytes(Paths.get(args[0]));
         Transport client = new Transport(roots);
@@ -201,5 +262,35 @@ public class Probe {
             for (Feed row:page) check(row.id < oldest);
             System.out.println("Current and previous page OK");
         }
+        Transport realtime=new Transport(roots,false,proxy);
+        try {
+            List<Feed> gap=new ArrayList<Feed>();
+            realtime.catchUp(oldest,gap);
+            check(!gap.isEmpty() && gap.get(0).id>oldest);
+            System.out.println("Reconnect cursor OK");
+            LiveSocket ws=realtime.openLive();
+            ws.identify(0,"");
+            ws.send("{\"type\":\"ping\"}");
+            boolean pongSeen=false;
+            for(int i=0;i<30 && !pongSeen;i++) {
+                String kind=ws.next().optString("type");
+                System.out.println("WS "+kind);
+                pongSeen=kind.equals("pong");
+            }
+            check(pongSeen);
+        } finally { realtime.cancel(); }
+        Transport again=new Transport(roots,false,proxy);
+        try {
+            LiveSocket ws=again.openLive();
+            ws.identify(0,"");
+            ws.send("{\"type\":\"ping\"}");
+            for (int i=0;i<30;i++) {
+                if ("pong".equals(ws.next().optString("type"))) {
+                    System.out.println("Fresh WebSocket after disconnect OK");
+                    return;
+                }
+            }
+            throw new AssertionError("Reconnect failed");
+        } finally { again.cancel(); }
     }
 }
