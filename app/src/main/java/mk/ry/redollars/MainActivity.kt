@@ -143,7 +143,6 @@ private fun RedollarsApp(
             }
 
             CompositionLocalProvider(
-                mk.ry.redollars.ui.common.LocalGlassEnabled provides prefs.liquidGlass,
                 LocalImageViewer provides { url -> lightboxUrl = url },
                 LocalBmoRenderer provides bmoRenderer,
                 LocalAudioPlayer provides audioPlayer,
@@ -194,8 +193,7 @@ private fun RedollarsApp(
                     }
                     var confirmCloseLogin by remember(vm.showLogin) { mutableStateOf(false) }
                     if (confirmCloseLogin && vm.showLogin) {
-                        mk.ry.redollars.ui.common.GlassAlert(
-                            sampleChat = false,
+                        androidx.compose.material3.AlertDialog(
                             onDismissRequest = { confirmCloseLogin = false },
                             title = { androidx.compose.material3.Text("组件授权还没完成") },
                             text = {

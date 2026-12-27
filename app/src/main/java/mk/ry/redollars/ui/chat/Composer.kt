@@ -41,7 +41,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ButtonDefaults
-import mk.ry.redollars.ui.common.GlassMenu
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -358,7 +358,7 @@ internal fun ChatComposer(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            GlassMenu(
+                            DropdownMenu(
                                 expanded = showAttach,
                                 onDismissRequest = { showAttach = false },
                             ) {

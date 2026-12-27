@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import mk.ry.redollars.ui.common.GlassAlert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -126,7 +126,7 @@ fun AccountSheet(
     }
 
     if (confirmLogout) {
-        GlassAlert(
+        AlertDialog(
             onDismissRequest = { confirmLogout = false },
             title = { Text("退出登录") },
             text = { Text("将清除本地登录状态与 Bangumi 会话，需要重新登录才能发送消息。") },

@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -125,22 +124,19 @@ internal fun Modifier.glassPanel(glass: ChatGlass?, mini: Boolean = false): Modi
         }
 }
 
-// Avoid a dark halo on pale surfaces and a second shadow in popup windows.
-internal fun useGlassShadow(light: Boolean, popup: Boolean) = !light && !popup
+// Avoid a dark halo on pale surfaces.
+internal fun useGlassShadow(light: Boolean) = !light
 
 @Composable
-internal fun Modifier.glassFinish(
+private fun Modifier.glassFinish(
     shape: Shape,
     filtered: Boolean,
     fadeBelowRow: Boolean = false,
-    popup: Boolean = false,
     background: DrawScope.() -> Unit,
 ): Modifier {
     val colors = MaterialTheme.colorScheme
     var target by remember { mutableFloatStateOf(.23f) }
     val gleam = animateFloatAsState(target, label = "glass highlight")
-    var heightFraction by remember { mutableFloatStateOf(0f) }
-    val gleamY = animateFloatAsState(heightFraction, label = "glass highlight height")
     val light = colors.surface.luminance() > .5f
     val rim = remember(colors) {
         if (light) Brush.linearGradient(
@@ -151,7 +147,7 @@ internal fun Modifier.glassFinish(
                 colors.primary.copy(.42f), Color.White.copy(.72f)),
         )
     }
-    return (if (useGlassShadow(light, popup)) shadow(6.dp, shape) else this)
+    return (if (useGlassShadow(light)) shadow(6.dp, shape) else this)
         .clip(shape)
         .border(1.dp, rim, shape)
         .pointerInput(Unit) {
@@ -159,15 +155,13 @@ internal fun Modifier.glassFinish(
             awaitPointerEventScope {
                 while (true) {
                     val touch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull()
-                    if (popup) heightFraction = if (touch != null && touch.pressed)
-                        (touch.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f) else 0f
                     target = if (touch != null && touch.pressed)
                         (touch.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) else .23f
                 }
             }
         }
         .drawWithCache {
-            val tint = if (!filtered) .94f else if (popup) .81f else if (light) .65f else .55f
+            val tint = if (!filtered) .94f else if (light) .65f else .55f
             val base = colors.surface.copy(tint)
             val row = RowHeight.toPx()
             val wash = Brush.verticalGradient(
@@ -187,7 +181,7 @@ internal fun Modifier.glassFinish(
                 fade?.let { drawRect(it) }
                 drawRect(wash)
                 // Move the light, keeping the shader and its resources cached.
-                translate(left = size.width * gleam.value, top = size.height * gleamY.value) {
+                translate(left = size.width * gleam.value) {
                     val r = 104.dp.toPx()
                     drawRect(glint, topLeft = Offset(-r, -r), size = androidx.compose.ui.geometry.Size(2 * r, 2 * r))
                 }
@@ -198,9 +192,9 @@ internal fun Modifier.glassFinish(
 
 /** Reuse native filters across scroll and keyboard animation frames. */
 @RequiresApi(31)
-internal class GlassFilter(private val density: Float, private val radius: Dp = Radius, private val blurDp: Float = 4f) {
+private class GlassFilter(private val density: Float) {
     private fun createBlur() = android.graphics.RenderEffect.createBlurEffect(
-        blurDp * density, blurDp * density, android.graphics.Shader.TileMode.CLAMP,
+        4f * density, 4f * density, android.graphics.Shader.TileMode.CLAMP,
     )
     private val blur = createBlur()
     private var size = IntSize.Zero
@@ -247,7 +241,7 @@ internal class GlassFilter(private val density: Float, private val radius: Dp = 
             """.trimIndent(),
         )
         shader.setFloatUniform("extent", strip.width * .5f, strip.height * .5f)
-        shader.setFloatUniform("radius", minOf(radius.value * density, strip.width * .5f, strip.height * .5f))
+        shader.setFloatUniform("radius", minOf(Radius.value * density, strip.width * .5f, strip.height * .5f))
         shader.setFloatUniform("scale", density)
         return android.graphics.RenderEffect.createChainEffect(
             android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "backdrop"), blur,

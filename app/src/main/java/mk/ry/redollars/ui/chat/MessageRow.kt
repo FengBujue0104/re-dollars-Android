@@ -26,8 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
-import mk.ry.redollars.ui.common.GlassAlert
-import mk.ry.redollars.ui.common.GlassMenu
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -256,7 +256,7 @@ fun MessageRow(
                 var showDeleteConfirm by remember { mutableStateOf(false) }
 
                 if (showDeleteConfirm) {
-                    GlassAlert(
+                    AlertDialog(
                         onDismissRequest = { showDeleteConfirm = false },
                         title = { Text("Delete message?") },
                         text = { Text("This deletes the message for everyone.") },
@@ -320,7 +320,7 @@ fun MessageRow(
                     }
 
                     var showFullPicker by remember { mutableStateOf(false) }
-                    GlassMenu(
+                    DropdownMenu(
                         expanded = showQuickReact,
                         onDismissRequest = {
                             showQuickReact = false

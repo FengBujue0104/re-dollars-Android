@@ -5,10 +5,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -47,16 +43,7 @@ fun StableModalBottomSheet(
     sheetState: SheetState = rememberModalBottomSheetState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val glass = LocalGlassEnabled.current
-    val shape = if (glass) RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
-        else BottomSheetDefaults.ExpandedShape
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        modifier = if (glass) Modifier.popupGlass(shape) else Modifier,
-        shape = shape,
-        containerColor = if (glass) Color.Transparent else BottomSheetDefaults.ContainerColor,
-    ) {
+    ModalBottomSheet(onDismissRequest = onDismissRequest, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().nestedScroll(SheetEndOverscrollGuard)) {
             content()
         }
