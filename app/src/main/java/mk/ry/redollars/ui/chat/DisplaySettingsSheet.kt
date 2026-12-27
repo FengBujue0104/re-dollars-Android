@@ -1,19 +1,27 @@
 package mk.ry.redollars.ui.chat
 
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.clickable
+import android.os.Build
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import mk.ry.redollars.ui.common.StableModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,11 +30,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import mk.ry.redollars.data.BubuScale
 import mk.ry.redollars.data.DisplayPrefs
 import mk.ry.redollars.listen.ListenYoutubeAuth
+import mk.ry.redollars.ui.common.StableModalBottomSheet
 import mk.ry.redollars.ui.listen.YoutubeLoginButtons
 
 /** Interface display settings (opened from the top-bar overflow menu). Each toggle maps
@@ -52,6 +63,35 @@ fun DisplaySettingsSheet(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            val supportsMonet = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.padding(8.dp),
+            ) {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    SwitchRow(
+                        title = "莫奈取色",
+                        icon = Icons.Outlined.Palette,
+                        caption = if (supportsMonet) "跟随系统配色，关闭后恢复粉色"
+                            else "需要 Android 12 或更高版本",
+                        enabled = supportsMonet,
+                        checked = supportsMonet && prefs.monet,
+                        onChecked = { v -> onChange { it.copy(monet = v) } },
+                    )
+                    SwitchRow(
+                        title = "液态玻璃",
+                        icon = Icons.Outlined.WaterDrop,
+                        caption = when {
+                            Build.VERSION.SDK_INT >= 33 -> "悬浮输入栏，背景模糊与折射"
+                            Build.VERSION.SDK_INT >= 31 -> "悬浮输入栏，背景模糊与高光"
+                            else -> "悬浮输入栏与流动高光（轻量模式）"
+                        },
+                        checked = prefs.liquidGlass,
+                        onChecked = { v -> onChange { it.copy(liquidGlass = v) } },
+                    )
+                }
+            }
             SwitchRow(
                 title = "显示自己的头像",
                 caption = "在自己的消息外侧显示头像",
@@ -202,6 +242,8 @@ private fun SwitchRow(
     title: String,
     caption: String?,
     checked: Boolean,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
     onChecked: (Boolean) -> Unit,
 ) {
     Row(
@@ -209,9 +251,16 @@ private fun SwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable { onChecked(!checked) }
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChecked)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
+        if (icon != null) {
+            Icon(
+                icon, contentDescription = null,
+                tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (!caption.isNullOrBlank()) {
@@ -223,6 +272,7 @@ private fun SwitchRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onChecked)
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = checked, enabled = enabled, onCheckedChange = null)
     }
 }

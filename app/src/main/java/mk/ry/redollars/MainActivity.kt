@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,9 +111,10 @@ private fun RedollarsApp(
     audioPlayer: AudioPlayer,
     onContentDrawn: () -> Unit = {},
 ) {
-    RedollarsTheme {
+    val vm: ChatViewModel = hiltViewModel()
+    val prefs by vm.displayPrefs.collectAsState()
+    RedollarsTheme(monet = prefs.monet) {
         Surface(modifier = Modifier.fillMaxSize()) {
-            val vm: ChatViewModel = hiltViewModel()
             LaunchedEffect(Unit) { vm.start() }
 
             var lightboxUrl by remember { mutableStateOf<String?>(null) }
@@ -141,6 +143,7 @@ private fun RedollarsApp(
             }
 
             CompositionLocalProvider(
+                mk.ry.redollars.ui.common.LocalGlassEnabled provides prefs.liquidGlass,
                 LocalImageViewer provides { url -> lightboxUrl = url },
                 LocalBmoRenderer provides bmoRenderer,
                 LocalAudioPlayer provides audioPlayer,
@@ -149,6 +152,7 @@ private fun RedollarsApp(
                     if (!vm.showLogin) {
                         ChatScreen(
                             vm = vm,
+                            displayPrefs = prefs,
                             onSend = { text ->
                                 if (vm.editing != null) vm.submitEdit(text) else vm.send(text)
                             },
@@ -190,7 +194,8 @@ private fun RedollarsApp(
                     }
                     var confirmCloseLogin by remember(vm.showLogin) { mutableStateOf(false) }
                     if (confirmCloseLogin && vm.showLogin) {
-                        androidx.compose.material3.AlertDialog(
+                        mk.ry.redollars.ui.common.GlassAlert(
+                            sampleChat = false,
                             onDismissRequest = { confirmCloseLogin = false },
                             title = { androidx.compose.material3.Text("组件授权还没完成") },
                             text = {

@@ -31,7 +31,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import mk.ry.redollars.ui.common.GlassMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -63,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.filter
@@ -85,6 +86,7 @@ import java.time.temporal.ChronoUnit
 @Composable
 fun ChatScreen(
     vm: ChatViewModel,
+    displayPrefs: DisplayPrefs,
     onSend: (String) -> Unit,
     onOpenLogin: () -> Unit,
 ) {
@@ -103,12 +105,13 @@ fun ChatScreen(
     var showListenSettings by rememberSaveable { mutableStateOf(false) }
     var showDisplaySettings by rememberSaveable { mutableStateOf(false) }
     var showListen by rememberSaveable { mutableStateOf(false) }
-    val displayPrefs by vm.displayPrefs.collectAsState()
     val listenState by vm.listenState.collectAsState()
     LaunchedEffect(showListen) {
         vm.setListenSheetOpen(showListen)
     }
 
+    val glass = rememberChatGlass(displayPrefs.liquidGlass, displayPrefs.showListenMiniBar && listenState.current != null)
+    var headerHeight by remember { mutableIntStateOf(0) }
     Scaffold(
         topBar = {
             // The listen-together mini bar lives in the top bar so it stays put
@@ -117,7 +120,7 @@ fun ChatScreen(
             // taller than the screen (mini bar + composer + 240.dp panel +
             // imePadding) and Scaffold's content padding then measured with
             // negative maxHeight.
-            Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }) {
                 ChatTopBar(
                     connected = connected,
                     onlineCount = onlineCount,
@@ -150,6 +153,7 @@ fun ChatScreen(
                     (listenState.current != null || listenState.listeners.count > 0)
                 ) {
                     ListenMiniBar(
+                        glass = glass,
                         state = listenState,
                         onToggleListening = vm::toggleListening,
                         onOpen = { showListen = true },
@@ -176,6 +180,8 @@ fun ChatScreen(
         },
         bottomBar = {
             ChatComposer(
+                glass = glass,
+                headerHeight = { headerHeight },
                 value = vm.composerValue,
                 onValueChange = vm::onComposerChanged,
                 enabled = vm.session != null,
@@ -221,6 +227,7 @@ fun ChatScreen(
                 }
             }
             MessageList(
+                glass = glass,
                 messages = messages,
                 browsingHistory = vm.browsingHistory,
                 ownUid = vm.session?.uid,
@@ -406,7 +413,7 @@ private fun ChatTopBar(
                 IconButton(onClick = { showMenu = true }) {
                     Icon(Icons.Filled.MoreVert, contentDescription = "More")
                 }
-                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                GlassMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                     DropdownMenuItem(
                         text = { Text("图片墙") },
                         onClick = {
@@ -478,6 +485,7 @@ private fun StatusLine(connected: Boolean, onlineCount: Int, onReconnect: () -> 
 
 @Composable
 private fun MessageList(
+    glass: ChatGlass?,
     messages: List<MessageDto>,
     ownUid: Long?,
     canModify: Boolean,
@@ -599,8 +607,8 @@ private fun MessageList(
         LazyColumn(
             state = listState,
             reverseLayout = true,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 6.dp),
+            modifier = Modifier.fillMaxSize().glassSource(glass, listState),
+            contentPadding = PaddingValues(top = 6.dp + with(androidx.compose.ui.platform.LocalDensity.current) { (glass?.upperHeight ?: 0).toDp() }, bottom = 6.dp + (glass?.overlap ?: 0.dp)),
         ) {
             items(messages.size, key = { messages[chatListIndex(messages.size, it)].id }) { index ->
                 val i = chatListIndex(messages.size, index)

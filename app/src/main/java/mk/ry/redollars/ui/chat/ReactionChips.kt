@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
+import mk.ry.redollars.ui.common.GlassMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -141,7 +141,7 @@ private fun ReactionChip(group: ReactionGroup, onClick: () -> Unit) {
         }
 
         // Long-press: who reacted (tooltip equivalent).
-        DropdownMenu(expanded = showReactors, onDismissRequest = { showReactors = false }) {
+        GlassMenu(expanded = showReactors, onDismissRequest = { showReactors = false }) {
             group.users.forEach { user ->
                 DropdownMenuItem(
                     text = { Text(user.nickname, style = MaterialTheme.typography.bodySmall) },

@@ -12,6 +12,26 @@ import org.junit.Test
  */
 class ComposerPanelTest {
     @Test
+    fun narrowScreenWithImeKeepsOneEditableLineBelowTheHeader() {
+        // 320 x 568 dp, density 2. IME + glass + status + row padding leave 447 px.
+        val field = composerHeightLimit(available = 447, header = 280, minimum = 112, gap = 96)
+        assertEquals(112, field)
+        assertTrue(field + 280 <= 447)
+    }
+
+    @Test
+    fun enoughSpaceKeepsRoomForMessagesAndAnExpandedDraft() {
+        assertEquals(624, composerHeightLimit(available = 1000, header = 280, minimum = 112, gap = 96))
+        assertEquals(728, composerHeightLimit(available = 1000, header = 176, minimum = 112, gap = 96))
+    }
+
+    @Test
+    fun collapsedViewportNeverPassesImpossibleConstraints() {
+        assertEquals(0, composerHeightLimit(available = 0, header = 280, minimum = 112, gap = 96))
+        assertEquals(80, composerHeightLimit(available = 80, header = 280, minimum = 112, gap = 96))
+    }
+
+    @Test
     fun panelHiddenWhileImeVisibleEvenIfRequested() {
         assertFalse(composerPanelVisible(requested = true, imeVisible = true))
         assertFalse(composerPanelVisible(requested = false, imeVisible = true))

@@ -16,6 +16,8 @@ enum class BubuScale(val factor: Float) { SMALL(1f), MEDIUM(2f), LARGE(4f) }
  *  previews auto-loading and the quick-reaction row enabled. Turning off avatars or
  *  media previews is the traffic-saving path (avatars/posters skip loading entirely). */
 data class DisplayPrefs(
+    val monet: Boolean = true,
+    val liquidGlass: Boolean = false,
     val showOwnAvatar: Boolean = false,
     val showOwnName: Boolean = false,
     /** Own messages hug the right edge; off mirrors them to the left, which also
@@ -53,6 +55,8 @@ class DisplaySettings @Inject constructor(@ApplicationContext context: Context) 
         val next = transform(_prefs.value)
         _prefs.value = next
         store.edit()
+            .putBoolean(KEY_MONET, next.monet)
+            .putBoolean(KEY_GLASS, next.liquidGlass)
             .putBoolean(KEY_OWN_AVATAR, next.showOwnAvatar)
             .putBoolean(KEY_OWN_NAME, next.showOwnName)
             .putBoolean(KEY_ALIGN_RIGHT, next.alignOwnRight)
@@ -67,6 +71,8 @@ class DisplaySettings @Inject constructor(@ApplicationContext context: Context) 
     }
 
     private fun read() = DisplayPrefs(
+        monet = store.getBoolean(KEY_MONET, true),
+        liquidGlass = store.getBoolean(KEY_GLASS, false),
         showOwnAvatar = store.getBoolean(KEY_OWN_AVATAR, false),
         showOwnName = store.getBoolean(KEY_OWN_NAME, false),
         alignOwnRight = store.getBoolean(KEY_ALIGN_RIGHT, true),
@@ -82,6 +88,8 @@ class DisplaySettings @Inject constructor(@ApplicationContext context: Context) 
     )
 
     private companion object {
+        const val KEY_MONET = "monet"
+        const val KEY_GLASS = "liquid_glass"
         const val KEY_OWN_AVATAR = "show_own_avatar"
         const val KEY_OWN_NAME = "show_own_name"
         const val KEY_ALIGN_RIGHT = "align_own_right"

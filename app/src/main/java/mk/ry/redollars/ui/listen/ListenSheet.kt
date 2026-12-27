@@ -62,6 +62,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import mk.ry.redollars.ui.chat.ChatGlass
+import mk.ry.redollars.ui.chat.glassPanel
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -78,7 +81,8 @@ import mk.ry.redollars.net.formatListenClock
 import mk.ry.redollars.ui.render.avatarUrl
 
 @Composable
-fun ListenMiniBar(
+internal fun ListenMiniBar(
+    glass: ChatGlass?,
     state: ListenUiState,
     onToggleListening: () -> Unit,
     onOpen: () -> Unit,
@@ -97,9 +101,9 @@ fun ListenMiniBar(
     val progress = ListenPlaybackPolicy.progressFraction(position, track.durationMs)
 
     Surface(
-        modifier = modifier.fillMaxWidth().clickable(onClick = onOpen),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 2.dp,
+        modifier = modifier.fillMaxWidth().glassPanel(glass, mini = true).clickable(onClick = onOpen),
+        color = if (glass == null) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
+        tonalElevation = if (glass == null) 2.dp else 0.dp,
     ) {
         Column {
             Row(

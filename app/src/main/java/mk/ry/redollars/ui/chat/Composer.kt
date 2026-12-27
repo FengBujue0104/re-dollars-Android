@@ -40,7 +40,8 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ButtonDefaults
+import mk.ry.redollars.ui.common.GlassMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -49,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,6 +71,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -76,6 +79,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil3.compose.AsyncImage
@@ -171,9 +175,27 @@ internal fun composerPanelHeightPx(
 internal val ComposerReservedChromeDp = 280.dp
 internal val ComposerPreferredPanelDp = 240.dp
 
+internal fun composerHeightLimit(available: Int, header: Int, minimum: Int, gap: Int): Int =
+    (available - header - gap).coerceAtLeast(minimum).coerceAtMost(available)
+
+// Scaffold measures its bottom bar independently of the header. Reserve the actual
+// header and one bubble when possible, without observing every IME frame in composition.
+private fun Modifier.reserveTimeline(headerHeight: () -> Int, minimum: Dp) = layout { measurable, constraints ->
+    val limit = composerHeightLimit(
+        available = constraints.maxHeight,
+        header = headerHeight(),
+        minimum = minimum.roundToPx().coerceAtLeast(constraints.minHeight),
+        gap = 48.dp.roundToPx(),
+    )
+    val child = measurable.measure(constraints.copy(maxHeight = limit))
+    layout(child.width, child.height) { child.place(0, 0) }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ChatComposer(
+internal fun ChatComposer(
+    glass: ChatGlass?,
+    headerHeight: () -> Int,
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     enabled: Boolean,
@@ -217,7 +239,9 @@ fun ChatComposer(
     // Only panel sizing needs the animated inset. imePadding handles normal layout.
     val imeHeightPx = if (showPanel) WindowInsets.ime.getBottom(density) else 0
     val preferredPanelPx = with(density) { ComposerPreferredPanelDp.roundToPx() }
-    val reservedChromePx = with(density) { ComposerReservedChromeDp.roundToPx() }
+    val reservedChromePx = with(density) {
+        (ComposerReservedChromeDp + if (glass == null) 0.dp else GlassVerticalSpace).roundToPx()
+    }
     val panelHeightPx = composerPanelHeightPx(
         windowHeightPx = windowHeightPx,
         imeHeightPx = imeHeightPx,
@@ -250,8 +274,12 @@ fun ChatComposer(
         ActivityResultContracts.GetContent(),
     ) { uri -> uri?.let(onAttachFile) }
 
-    Surface(tonalElevation = 3.dp) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
+    Surface(
+        color = if (glass == null) MaterialTheme.colorScheme.surface else Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (glass == null) 3.dp else 0.dp,
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().glassPanel(glass)) {
             if (status != null) {
                 Text(
                     text = status,
@@ -272,6 +300,11 @@ fun ChatComposer(
                 FilledTonalButton(
                     onClick = onLogin,
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    colors = if (glass == null) ButtonDefaults.filledTonalButtonColors()
+                    else ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .52f),
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
                 ) {
                     Icon(Icons.Filled.AccountCircle, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -292,7 +325,10 @@ fun ChatComposer(
                         )
                     }
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                        Modifier.fillMaxWidth().padding(
+                            horizontal = if (glass == null) 8.dp else 4.dp,
+                            vertical = 8.dp,
+                        ),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = {
@@ -322,7 +358,7 @@ fun ChatComposer(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            DropdownMenu(
+                            GlassMenu(
                                 expanded = showAttach,
                                 onDismissRequest = { showAttach = false },
                             ) {
@@ -356,7 +392,7 @@ fun ChatComposer(
                         OutlinedTextField(
                             value = value,
                             onValueChange = onValueChange,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).reserveTimeline(headerHeight, 56.dp),
                             placeholder = {
                                 Text(
                                     when {
@@ -366,6 +402,12 @@ fun ChatComposer(
                                     },
                                 )
                             },
+                            colors = if (glass == null) OutlinedTextFieldDefaults.colors()
+                            else OutlinedTextFieldDefaults.colors(
+                                unfocusedBorderColor = Color.Transparent,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = .5f),
+                                focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = .65f),
+                            ),
                             maxLines = 5,
                             shape = RoundedCornerShape(24.dp),
                         )
@@ -396,7 +438,7 @@ fun ChatComposer(
                             onInsertSmiley(code)
                             showSmilies = false // SmileyPanel.tsx closes on select
                         },
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        modifier = Modifier.fillMaxWidth().reserveTimeline(headerHeight, 84.dp).padding(bottom = 8.dp),
                         columns = GridCells.Adaptive(minSize = 44.dp),
                         gridHeight = panelHeight,
                         groups = Smilies.composerGroups,

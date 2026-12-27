@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
+import mk.ry.redollars.ui.common.GlassAlert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -80,14 +81,18 @@ fun SmileyPicker(
         Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
             groups.forEachIndexed { i, g ->
                 val selected = i == tabIndex
+                // The floating composer has narrower gutters. Share the space left
+                // by the fixed star button so the last tabs cannot be squeezed out.
+                val tab = if (favorites == null) Modifier
+                    else Modifier.weight(if (selected) 2f else 1f)
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier
+                    modifier = tab
                         .padding(end = 4.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
                         .clickable { tabIndex = i }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                        .padding(horizontal = if (favorites == null) 10.dp else 0.dp, vertical = 5.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AsyncImage(
@@ -100,6 +105,8 @@ fun SmileyPicker(
                                 text = g.name,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(start = 4.dp),
                             )
                         }
@@ -210,7 +217,7 @@ private fun FavoritesGrid(
     var confirmRemove by remember { mutableStateOf<String?>(null) }
 
     confirmRemove?.let { url ->
-        AlertDialog(
+        GlassAlert(
             onDismissRequest = { confirmRemove = null },
             title = { Text("Remove sticker?") },
             confirmButton = {

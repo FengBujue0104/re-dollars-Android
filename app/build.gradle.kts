@@ -15,7 +15,8 @@ plugins {
 if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
     if (!file("src/debug/google-services.json").exists()) {
-        tasks.matching { it.name == "processDebugGoogleServices" }.configureEach { enabled = false }
+        tasks.matching { it.name == "processDebugGoogleServices" || it.name == "processPerformanceGoogleServices" }
+            .configureEach { enabled = false }
     }
 }
 
@@ -27,8 +28,8 @@ android {
         applicationId = "mk.ry.redollars"
         minSdk = 26
         targetSdk = 36
-        versionCode = 29
-        versionName = "1.8.0"
+        versionCode = 30
+        versionName = "1.9.0"
     }
 
     signingConfigs {
@@ -50,7 +51,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            versionNameSuffix = "-测试版-debug02"
+            versionNameSuffix = "-测试版-debug03"
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
@@ -58,7 +59,16 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
+        // Use the release runtime for scroll comparisons while retaining test app data.
+        create("performance") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-测试版-debug06"
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
+    sourceSets.getByName("performance").res.srcDir("src/debug/res")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

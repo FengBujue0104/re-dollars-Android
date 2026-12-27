@@ -28,11 +28,11 @@ private val DarkColors = darkColorScheme(
 )
 
 @Composable
-fun RedollarsTheme(content: @Composable () -> Unit) {
+fun RedollarsTheme(monet: Boolean, content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val context = LocalContext.current
     val colors = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        monet && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> DarkColors
         else -> LightColors
