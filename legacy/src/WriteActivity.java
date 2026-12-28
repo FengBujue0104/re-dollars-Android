@@ -428,7 +428,10 @@ public final class WriteActivity extends Activity {
                 main.postDelayed(uploadTimeout,60000);
                 Transport.Reply r=upload.transfer(Media.UPLOAD,tmp,mime,null);
                 if (r.code==401 || r.code==403) error="图床要求额外授权，可手动粘贴 [img]链接[/img]";
-                if (r.code>=200 && r.code<300) link=Media.result(new org.json.JSONObject(r.text()));
+                else if (r.code>=200 && r.code<300) {
+                    error="图床已响应，但未识别图片链接，请勿重复上传";
+                    link=Media.result(new org.json.JSONObject(r.text()));
+                } else error="图床返回 HTTP "+r.code+"，请稍后重试";
             } catch (Exception | OutOfMemoryError ignored) {
             } finally {
                 main.removeCallbacks(uploadTimeout);

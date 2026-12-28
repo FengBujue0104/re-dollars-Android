@@ -139,6 +139,13 @@ public class Probe {
         System.out.println("Certificate checks OK: valid chain, wrong name, missing issuer");
     }
     public static void main(String[] args) throws Exception {
+        check(!Media.animate(new byte[]{0,1,2}));
+        check(Media.sample(200,160,112)==1);
+        String cdn="https://lsky.ry.mk/i/2026/12/27/pic.webp";
+        check(Media.result(new org.json.JSONObject("{\"status\":false,\"url\":\""+cdn+"\"}"))==null);
+        check(Media.result(new org.json.JSONObject("{\"data\":{\"url\":\""+cdn+"\"}}")).toString().equals(cdn));
+        check(Media.extract("[img]"+cdn+"[/img]").get(0).toString().equals(cdn));
+        check(Media.result(new org.json.JSONObject("{\"data\":{\"links\":{\"url\":\"[img]"+cdn+"[/img]\"}}}")).toString().equals(cdn));
         check(Media.parse("http://up.ry.mk/a")==null && Media.parse("https://up.ry.mk@localhost/a")==null);
         check(Media.parse("https://up.ry.mk:8443/a")==null && Media.parse("https://up.ry.mk/a\r\nX:bad")==null);
         check(Media.sample(4000,3000,640)==8 && Media.sample(72,60,72)==1);
@@ -162,7 +169,7 @@ public class Probe {
             check(req.contains("Content-Length: "+(req.length()-req.indexOf("\r\n\r\n")-4)+"\r\n"));
         } finally { temp.delete(); }
         for (int i=0;i<10000;i++) {
-            check(Media.sample(32768,1024,640)==64);
+            check(Media.sample(32768,1024,640)==32);
             check(Media.extract("[img]https://up.ry.mk/a.jpg[/img](bgm67)(bgm03)").size()==3);
         }
         try { Media.sample(30000,30000,72); throw new AssertionError(); } catch (IOException expected) {}

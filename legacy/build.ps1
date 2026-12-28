@@ -76,7 +76,9 @@ try {
         $manifest.manifest.application.debuggable = 'true'
     }
     $manifest.Save("$out/AndroidManifest.xml")
-    & "$bt/aapt" package -f -M "$out/AndroidManifest.xml" -I $api -S "$out/res" -A "$out/assets" -F "$out/base.apk" "$out/dex"
+    Copy-Item native/COPYING "$out/assets/libwebp-COPYING.txt"
+    Copy-Item native/PATENTS "$out/assets/libwebp-PATENTS.txt"
+    & "$bt/aapt" package -f -M "$out/AndroidManifest.xml" -I $api -S "$out/res" -A "$out/assets" -F "$out/base.apk" "$out/dex" "native/package"
     & "$bt/zipalign" -f 4 "$out/base.apk" "$out/aligned.apk"
     if ($UnsignedRelease) {
         Copy-Item -LiteralPath "$out/aligned.apk" -Destination "$out/legacy-unsigned.apk"

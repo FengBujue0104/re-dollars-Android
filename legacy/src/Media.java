@@ -14,7 +14,7 @@ final class Media {
     static boolean allowed(URI u) {
         return "https".equals(u.getScheme()) && u.getUserInfo()==null && u.getPort()==-1 &&
             u.getFragment()==null && u.getHost()!=null && u.getHost().equals(u.getRawAuthority()) &&
-            u.getRawPath().startsWith("/") && Arrays.asList("lain.bgm.tv","bgm.tv","sky.ry.mk","up.ry.mk","rd.ry.mk").contains(u.getHost());
+            u.getRawPath().startsWith("/") && Arrays.asList("lain.bgm.tv","bgm.tv","lsky.ry.mk","sky.ry.mk","up.ry.mk","rd.ry.mk").contains(u.getHost());
     }
     static URI parse(String raw) {
         if (raw==null || raw.length()>1024) return null;
@@ -50,10 +50,37 @@ final class Media {
         }
         return result;
     }
+    // Limit both retained frame count and total decoded GIF pixels on 16 MiB devices.
+    static boolean animate(byte[] gif) {
+        if (gif.length<13 || gif[0]!='G' || gif[1]!='I' || gif[2]!='F') return false;
+        int pos=13+palette(gif[10]), frames=0;
+        long pixels=0;
+        while (pos<gif.length) {
+            int marker=gif[pos++]&255;
+            if (marker==59) return frames>1;
+            if (marker==44) {
+                if (pos+9>gif.length || ++frames>160) return false;
+                int w=(gif[pos+4]&255)+256*(gif[pos+5]&255);
+                int h=(gif[pos+6]&255)+256*(gif[pos+7]&255);
+                pixels+=(long)w*h;
+                if (pixels>1200000L || w==0 || h==0) return false;
+                pos+=10+palette(gif[pos+8]);
+            } else if (marker==33) pos++;
+            else return false;
+            while (pos<gif.length) {
+                int count=gif[pos++]&255;
+                if (count==0) break;
+                pos+=count;
+            }
+        }
+        return false;
+    }
+    private static int palette(byte flags) { return (flags&128)==0 ? 0 : 6<<(flags&7); }
+
     static int sample(int w,int h,int limit) throws IOException {
         if (w<=0 || h<=0 || w>32768 || h>32768 || (long)w*h>40000000L) throw new IOException("Dimensions");
         int n=1;
-        while (Math.max(w,h)>limit*n) n*=2;
+        while (Math.max(w,h)>=limit*n*2 || (long)w*h>420000L*n*n) n*=2;
         return n;
     }
     static void copy(InputStream in,OutputStream out) throws IOException {
@@ -83,10 +110,12 @@ final class Media {
         JSONObject data=obj.optJSONObject("data");
         for (JSONObject o:new JSONObject[]{obj,data,obj.optJSONObject("links"),data==null?null:data.optJSONObject("links")}) {
             if (o==null) continue;
-            for (String k:new String[]{"url","imageUrl","image_url","path","pathname"}) {
+            for (String k:new String[]{"url","imageUrl","image_url","path","pathname","fileUrl","thumbnail_url"}) {
                 if (o.isNull(k)) continue;
                 String v=o.optString(k,"").trim();
                 if (v.length()==0) continue;
+                Matcher embedded=Pattern.compile("https://[^\\s\\[\\]\\\"'()]+").matcher(v);
+                if (embedded.find()) v=embedded.group();
                 URI u=parse(v.contains(":") || v.startsWith("//") ? v : "https://up.ry.mk/"+v.replaceFirst("^/",""));
                 if (u!=null) return u;
             }

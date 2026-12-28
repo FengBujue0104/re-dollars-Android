@@ -19,7 +19,15 @@ final class Pictures {
         new ArrayBlockingQueue<Runnable>(40),new ThreadPoolExecutor.DiscardOldestPolicy());
     private final LinkedHashMap<URI,Bitmap> thumbs=new LinkedHashMap<URI,Bitmap>(16,.75f,true);
     private volatile Transport active;
-    private AlertDialog dialog;
+    private Dialog dialog;
+    private TextView hint;
+    private static final int THUMB=112;
+    private int fullEdge() {
+        return Math.min(640,Math.max(360,owner.getResources().getDisplayMetrics().heightPixels));
+    }
+    private int tileEdge() {
+        return Math.min(384,Math.max(128,owner.getResources().getDisplayMetrics().widthPixels*2/3));
+    }
     private volatile int generation;
     private static final class Ticket {
         volatile boolean valid=true;
@@ -29,7 +37,12 @@ final class Pictures {
     void reset(View v) {
         if (v.getTag() instanceof Ticket) ((Ticket)v.getTag()).valid=false;
         v.setTag(null);
-        if (v instanceof ImageView) ((ImageView)v).setImageDrawable(null);
+        if (v instanceof ImageView) {
+            ImageView view=(ImageView)v;
+            if (view.getDrawable() instanceof AnimatedSmile)
+                view.unscheduleDrawable(view.getDrawable());
+            view.setImageDrawable(null);
+        }
     }
     void stop() {
         generation++;
@@ -53,7 +66,7 @@ final class Pictures {
     }
 
     // Unlink before writing so an interrupted masked preview cannot leave a cached file.
-    private Bitmap privateImage(URI u,Ticket token,int size,float x,float y) throws Exception {
+    private Object privateImage(URI u,Ticket token,int size,float x,float y) throws Exception {
         File tmp=File.createTempFile("hidden",".part",owner.getCacheDir());
         FileOutputStream out=new FileOutputStream(tmp);
         try {
@@ -61,7 +74,7 @@ final class Pictures {
             try {
                 if (!tmp.delete()) throw new IOException();
                 download(u,token,out);
-                return token.valid ? decode(in.getFD(),size,x,y) : null;
+                return token.valid ? decode(in,size,x,y) : null;
             } finally { in.close(); }
         } finally { out.close(); tmp.delete(); }
     }
@@ -106,7 +119,16 @@ final class Pictures {
     }
     static BitmapFactory.Options bounds(File f) throws IOException {
         FileInputStream in=new FileInputStream(f);
-        try { return bounds(in.getFD()); } finally { in.close(); }
+        try {
+            java.nio.ByteBuffer b=WebImage.map(in);
+            if (b!=null) {
+                int[] dim=WebImage.bounds(b);
+                BitmapFactory.Options o=new BitmapFactory.Options();
+                o.outWidth=dim[0]; o.outHeight=dim[1]; o.outMimeType="image/webp";
+                return o;
+            }
+            return bounds(in.getFD());
+        } finally { in.close(); }
     }
     private static BitmapFactory.Options bounds(FileDescriptor f) throws IOException {
         BitmapFactory.Options o=new BitmapFactory.Options();
@@ -114,26 +136,49 @@ final class Pictures {
         BitmapFactory.decodeFileDescriptor(f,null,o);
         Media.sample(o.outWidth,o.outHeight,640);
         o.inJustDecodeBounds=false;
-        o.inPreferredConfig=Bitmap.Config.RGB_565;
+        o.inPreferredConfig=Bitmap.Config.ARGB_8888;
         return o;
     }
-    private static Bitmap decode(FileDescriptor f,int max,float x,float y) throws IOException {
+    private Object decode(FileInputStream in,int max,float x,float y) throws IOException {
+        java.nio.ByteBuffer web=WebImage.map(in);
+        if (web!=null) return WebImage.decode(web,x>=0 ? tileEdge() : max,x,y);
+        FileDescriptor f=in.getFD();
         BitmapFactory.Options o=bounds(f);
-        if (x>=0) {
-            int w=Math.min(512,o.outWidth),h=Math.min(512,o.outHeight);
-            int left=Math.max(0,Math.min(o.outWidth-w,(int)(o.outWidth*x)-w/2));
-            int top=Math.max(0,Math.min(o.outHeight-h,(int)(o.outHeight*y)-h/2));
-            BitmapRegionDecoder d=BitmapRegionDecoder.newInstance(f,false);
-            if (d==null) throw new IOException();
-            try { return d.decodeRegion(new Rect(left,top,left+w,top+h),o); }
-            finally { d.recycle(); }
+        int width=o.outWidth,height=o.outHeight;
+        if (x<0 && "image/gif".equalsIgnoreCase(o.outMimeType)) {
+            AnimatedSmile gif=AnimatedSmile.read(in,width,height);
+            if (gif!=null) return gif;
         }
-        o.inSampleSize=Media.sample(o.outWidth,o.outHeight,max);
-        return BitmapFactory.decodeFileDescriptor(f,null,o);
+        in.getChannel().position(0);
+        if (x>=0) {
+            int w=Math.min(tileEdge(),width),h=Math.min(tileEdge(),height);
+            int left=Math.max(0,Math.min(width-w,(int)(width*x)-w/2));
+            int top=Math.max(0,Math.min(height-h,(int)(height*y)-h/2));
+            try {
+                BitmapRegionDecoder d=BitmapRegionDecoder.newInstance(f,false);
+                if (d!=null) try {
+                    Bitmap part=d.decodeRegion(new Rect(left,top,left+w,top+h),o);
+                    if (part!=null) return part;
+                } finally { d.recycle(); }
+            } catch (IOException | RuntimeException unsupported) { /* old codecs */ }
+            // Only decode the whole source as a fallback when its allocation is bounded.
+            if ((long)width*height>420000) throw new IOException("Tile unsupported");
+            in.getChannel().position(0);
+            Bitmap full=BitmapFactory.decodeFileDescriptor(f,null,o);
+            return full==null ? null : Bitmap.createBitmap(full,left,top,w,h);
+        }
+        o.inSampleSize=Media.sample(width,height,max);
+        Bitmap bitmap=BitmapFactory.decodeFileDescriptor(f,null,o);
+        if (max==THUMB && bitmap!=null && Math.max(bitmap.getWidth(),bitmap.getHeight())>max) {
+            float scale=(float)max/Math.max(bitmap.getWidth(),bitmap.getHeight());
+            return Bitmap.createScaledBitmap(bitmap,Math.max(1,Math.round(bitmap.getWidth()*scale)),
+                Math.max(1,Math.round(bitmap.getHeight()*scale)),true);
+        }
+        return bitmap;
     }
     private void load(ImageView v,URI u,boolean secret,int size,float x,float y) {
         reset(v);
-        if (size==72 && !secret && thumbs.containsKey(u)) { v.setImageBitmap(thumbs.get(u)); return; }
+        if (size==THUMB && !secret && thumbs.containsKey(u)) { v.setImageBitmap(thumbs.get(u)); return; }
         Ticket token=new Ticket();
         v.setTag(token);
         v.setImageResource(android.R.drawable.ic_menu_gallery);
@@ -141,34 +186,46 @@ final class Pictures {
         token.epoch=epoch;
         queue.execute(new Runnable() { public void run() {
             if (!token.valid || token.epoch!=generation) return;
-            Bitmap result=null;
+            Object result=null;
             File f=null;
             try {
                 if (secret) result=privateImage(u,token,size,x,y);
                 else {
                     f=fetch(u,token);
                     FileInputStream in=new FileInputStream(f);
-                    try { if (token.valid) result=decode(in.getFD(),size,x,y); }
+                    try { if (token.valid) result=decode(in,size,x,y); }
                     finally { in.close(); }
                 }
             } catch (Exception | OutOfMemoryError ignored) {
                 if (f!=null) f.delete();
             } finally { if (f!=null && f.getName().endsWith(".part")) f.delete(); }
-            Bitmap bitmap=result;
+            Bitmap bitmap=result instanceof Bitmap ? (Bitmap)result : null;
+            AnimatedSmile animation=result instanceof AnimatedSmile ? (AnimatedSmile)result : null;
             owner.runOnUiThread(new Runnable() { public void run() {
                 if (!token.valid || epoch!=generation) return;
-                if (bitmap==null) {
-                    v.setImageResource(android.R.drawable.ic_dialog_alert);
-                    if (size>72) dialog.setTitle("加载失败或系统不支持此格式");
+                if (animation!=null) {
+                    v.setImageDrawable(animation);
+                    if (size>THUMB) hint.setText("动图播放中");
                     return;
                 }
-                if (size==72 && !secret) {
+                if (bitmap==null) {
+                    v.setImageResource(android.R.drawable.ic_dialog_alert);
+                    if (size>THUMB) {
+                        hint.setText(x<0 ? "图片无法解码或连接失败" : "不支持分块，点此返回全图");
+                        v.setOnClickListener(new View.OnClickListener() {
+                            public void onClick(View ignored) { load(v,u,secret,fullEdge(),-1,-1); }
+                        });
+                    }
+                    return;
+                }
+                if (size==THUMB && !secret) {
                     thumbs.put(u,bitmap);
                     if (thumbs.size()>12) thumbs.remove(thumbs.keySet().iterator().next());
                 }
                 v.setImageBitmap(bitmap);
-                if (size>72) {
-                    dialog.setTitle(x<0 ? "点图片查看局部原图" : "点图片返回全图");
+                if (size>THUMB) {
+                    hint.setText(x<0 ? "点图片放大局部" : "局部原图 · 点按还原");
+                    v.setOnClickListener(null);
                     v.setOnTouchListener(new View.OnTouchListener() { public boolean onTouch(View view,MotionEvent event) {
                         if (event.getAction()==MotionEvent.ACTION_UP) {
                             Matrix inv=new Matrix();
@@ -176,7 +233,8 @@ final class Pictures {
                             float[] p={event.getX(),event.getY()};
                             inv.mapPoints(p);
                             v.setOnTouchListener(null);
-                            load(v,u,secret,640,x<0 ? Math.max(0,p[0]/v.getDrawable().getIntrinsicWidth()) : -1,
+                            hint.setText("加载中…");
+                            load(v,u,secret,fullEdge(),x<0 ? Math.max(0,p[0]/v.getDrawable().getIntrinsicWidth()) : -1,
                                 Math.max(0,p[1]/v.getDrawable().getIntrinsicHeight()));
                         }
                         return true;
@@ -190,18 +248,35 @@ final class Pictures {
         v.setContentDescription("点按查看图片");
         v.setOnClickListener(new View.OnClickListener() { public void onClick(View view) {
             ImageView large=new ImageView(owner);
-            large.setMinimumHeight(owner.getResources().getDisplayMetrics().heightPixels/2);
             large.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            dialog=new AlertDialog.Builder(owner).setView(large).setTitle("正在加载…")
-                .setNegativeButton("关闭",null).setNeutralButton("浏览器打开",new DialogInterface.OnClickListener() { public void onClick(DialogInterface d,int i) {
-                    try { owner.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u.toASCIIString()))); }
-                    catch (ActivityNotFoundException e) { Toast.makeText(owner,"未找到浏览器",Toast.LENGTH_SHORT).show(); }
-                }}).create();
+            dialog=new Dialog(owner,android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            LinearLayout root=new LinearLayout(owner);
+            root.setOrientation(LinearLayout.VERTICAL);
+            hint=new TextView(owner);
+            hint.setText("加载中…");
+            hint.setTextColor(Color.WHITE);
+            hint.setGravity(Gravity.CENTER);
+            root.addView(hint,-1,-2);
+            root.addView(large,new LinearLayout.LayoutParams(-1,0,1));
+            LinearLayout actions=new LinearLayout(owner);
+            Button close=new Button(owner),external=new Button(owner);
+            close.setText("关闭"); external.setText("浏览器打开");
+            close.setTextSize(13); external.setTextSize(13);
+            close.setOnClickListener(new View.OnClickListener() { public void onClick(View button) { dialog.dismiss(); } });
+            external.setOnClickListener(new View.OnClickListener() { public void onClick(View button) {
+                try { owner.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u.toASCIIString()))); }
+                catch (ActivityNotFoundException e) { Toast.makeText(owner,"未找到浏览器",Toast.LENGTH_SHORT).show(); }
+            }});
+            actions.addView(close,new LinearLayout.LayoutParams(0,-2,1));
+            actions.addView(external,new LinearLayout.LayoutParams(0,-2,1));
+            root.addView(actions,-1,-2);
+            dialog.setContentView(root);
             dialog.setOnDismissListener(new DialogInterface.OnDismissListener() { public void onDismiss(DialogInterface d) { reset(large); } });
             dialog.show();
-            load(large,u,secret,640,-1,-1);
+            dialog.getWindow().setLayout(-1,-1);
+            load(large,u,secret,fullEdge(),-1,-1);
         }});
         v.setFocusable(false);
-        load(v,u,secret,72,-1,-1);
+        load(v,u,secret,THUMB,-1,-1);
     }
 }

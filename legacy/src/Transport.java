@@ -318,6 +318,7 @@ final class Transport implements Site.Endpoint {
         Collection<List<?>> sans = leaf.getSubjectAlternativeNames();
         if (sans != null) for (List<?> san : sans) {
             if (Integer.valueOf(2).equals(san.get(0)) && (host.equalsIgnoreCase((String)san.get(1)) ||
+                ("lsky.ry.mk".equals(host) && "*.ry.mk".equalsIgnoreCase((String)san.get(1))) ||
                 ("lain.bgm.tv".equals(host) && "*.bgm.tv".equalsIgnoreCase((String)san.get(1))))) match = true;
         }
         if (!match) throw new CertificateException("DNS");

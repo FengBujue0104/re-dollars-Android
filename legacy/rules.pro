@@ -38,3 +38,4 @@
 -keep class mk.ry.redollars.legacy.Notice { *; }
 
 -keep class mk.ry.redollars.legacy.Media { *; }
+-keep class mk.ry.redollars.legacy.WebImage { *; }

@@ -94,6 +94,12 @@ public final class ReaderChecks extends Instrumentation {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startMs = SystemClock.elapsedRealtime();
             screen = startActivitySync(intent);
+            if ("pictures".equals(mode)) {
+                mk.ry.redollars.legacy.PictureCheck.run(this,screen,result);
+                code=Activity.RESULT_OK;
+                result.putString("result","PASS");
+                return;
+            }
             waitForPage();
             report("launch");
             if (list == null || previous == null || latest == null || auto == null) throw new AssertionError("Missing views");

@@ -177,8 +177,12 @@ public final class ReaderActivity extends Activity {
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> p, View v, int i, long id) {
                 Feed f=rows.get(i);
-                if (f.masked()) { revealed=revealed==id ? 0 : id; adapter.notifyDataSetChanged(); }
-                else if (f.markup==null && f.body.contains(Feed.HIDDEN)) reload(f.id);
+                if (f.masked() || (!prefs.getBoolean("images",false) && !f.images.isEmpty())) {
+                    revealed=revealed==id ? 0 : id;
+                    adapter.notifyDataSetChanged();
+                }
+                else if (f.markup==null && (f.body.contains(Feed.HIDDEN) ||
+                    f.body.contains("［媒体］"))) reload(f.id);
                 else actions(f);
             }
         });
@@ -813,6 +817,8 @@ public final class ReaderActivity extends Activity {
                             if (updated==null) status.setText("找不到该消息");
                             else {
                                 window=Feed.merge(window,Collections.singletonList(updated),false);
+                                if (!updated.masked() && !updated.images.isEmpty() && !prefs.getBoolean("images",false))
+                                    revealed=updated.id;
                                 filter();
                                 status.setText(updated.masked() ? "已加载，点按展开" :
                                     updated.body.contains(Feed.HIDDEN) ? "无法展开过长或异常的遮罩" : "消息已更新");
@@ -931,8 +937,11 @@ public final class ReaderActivity extends Activity {
             TextView content=(TextView)item.getChildAt(1);
             content.setTextColor(ink);
             content.setTextSize(size);
-            content.setText(Markup.render(row,row.id==revealed));
-            if (row.masked() && row.id==revealed) content.append("  · 点击收起");
+            boolean automatic=prefs.getBoolean("images",false);
+            boolean display=automatic || row.id==revealed;
+            content.setText(Markup.render(row,row.id==revealed,display));
+            content.setVisibility(content.length()==0 && row.reactions.length()==0 && row.id!=revealed ? View.GONE : View.VISIBLE);
+            if (row.id==revealed) content.append("  · 点击收起");
             if (row.reactions.length()>0) content.append("\n"+row.reactions);
             LinearLayout strip=(LinearLayout)item.getChildAt(2);
             for (int i=0;i<strip.getChildCount();i++) pictures.reset(strip.getChildAt(i));
@@ -941,15 +950,16 @@ public final class ReaderActivity extends Activity {
                 pictures.reset(title.getChildAt(2));
                 title.removeViewAt(2);
             }
-            if (prefs.getBoolean("images",false) && foreground) {
-                if (row.avatar!=null) {
+            if (display && foreground) {
+                if (automatic && row.avatar!=null) {
                     ImageView avatar=new ImageView(ReaderActivity.this);
                     title.addView(avatar,dp(26),dp(26));
                     pictures.bind(avatar,row.avatar,false);
                 }
                 if (!row.masked() || row.id==revealed) for (java.net.URI u:row.images) {
                     ImageView v=new ImageView(ReaderActivity.this);
-                    strip.addView(v,dp(62),dp(56));
+                    int edge=row.images.size()==1 && !u.getPath().startsWith("/img/smiles/") ? 112 : 64;
+                    strip.addView(v,dp(edge),dp(edge));
                     pictures.bind(v,u,row.masked());
                 }
             }

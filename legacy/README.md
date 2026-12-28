@@ -1,4 +1,4 @@
-# Re:Dollars Legacy 0.5.0
+# Re:Dollars Legacy 0.5.1
 
 这个目录单独构建面向 Android 2.3.3（API 10）的轻量客户端。主应用的 Gradle 工程、最低系统版本和签名保持原样。两者只共用启动图标和仓库许可证。
 
@@ -21,10 +21,16 @@
 - 不需要 GMS。支持匿名阅读和 Bangumi 登录后的公开文字发言。暂不支持一起听及后台推送。请在登录页输入邮箱、密码及图形验证码，可点图片换一张。Android 5.0 及以上也可以点「使用 Bangumi 网页登录」。若提示确认登录状态失败，点「重试恢复」即可重新确认会话。发言结果未知时请先核对聊天室，客户端不会自动重发。
 - 密码只用于当前登录请求。默认只在进程中保存登录状态，可选择把站点会话保存在应用私有目录，退出登录可清除。旧系统缺乏现代设备保护，建议仅在可信设备上登录。
 
+## 0.5.1 小屏图片修复
+
+- 修正 lsky.ry.mk 图床的图片地址、上传响应和证书域名匹配。默认纯文字也可点按单条图片加载。对旧缓存点按重新读取原消息，长按仍能操作消息。
+- 单图缩略图放宽到 112 dp，点图全屏查看，再点感兴趣的区域放大，点按还原。
+- 包含 libwebp 1.6.0 解码器和许可。用 JDK 21、Zig 0.13.0 运行 ./native/build.ps1 -Cache <已有的临时目录> -Zig <zig路径> 可从校验过的源码重建四种 ABI。仅打包 native/package 下的库，链接用的 libc 导入桩不随包发布。
+
 ## 0.5 轻量图片
 
 - 「更多 → 加载头像、表情和图片」按需开启，默认纯文字。新拉取的消息每条最多显示三张图片或表情。仅加载指定站点的 HTTPS 图片，不带登录 Cookie。遮罩内容点开才请求，不写入图片缓存。
-- 点缩略图看采样预览，再点感兴趣的位置查看最多 512 × 512 的原图区域，再点返回。单张限 4 MiB 和 4000 万像素，普通图片磁盘缓存上限 8 MiB。动图只看静态帧，WebP 等格式依赖系统解码。加载失败时可尝试用浏览器打开。
+- 点缩略图看采样预览，再点感兴趣的位置查看按屏宽计算、最多 384 × 384 的原图区域，再点返回。单张限 4 MiB 和 4000 万像素，普通图片磁盘缓存上限 8 MiB。内置静态 WebP 解码，支持不超过 512 KiB、画布 16 万像素、160 帧且累计 120 万帧像素的小型 GIF 在列表和预览中播放。较大 GIF 使用静态预览。加载失败时可尝试用浏览器打开。
 - 登录后从发言页打开系统图库。确认后上传所选原图至 up.ry.mk，成功时只在草稿插入图片链接。上传可能带有原图位置等信息。图床要求额外授权或系统没有图库时，可手动粘贴 [img]图片链接[/img]。
 
 ## 0.4 前台实时聊天
@@ -50,7 +56,7 @@ pwsh -File ./legacy/androidTest/build-tests.ps1
 
 首次构建会从 Google 下载 API 10 平台并提取 `android.jar`，从 Maven Central 获取 Bouncy Castle 1.87 和仅供桌面测试的 JSON 库。下载内容校验 SHA-256。默认缓存目录为 `legacy/.cache`，两个脚本也可以使用同一个绝对路径作为 `-Cache`。构建完成后可删除这个专用目录以回收空间。
 
-使用 API 10 的 `android.jar` 编译应用，再由 R8 裁剪、D8 生成一个 DEX，最后校验签名。输出文件位于 `legacy/.cache/out/re-dollars-legacy-v0.5.0-测试版-debug01.apk`。包名为 `mk.ry.redollars.legacy.debug`，与正式版及主线测试版均可共存。正式包名为 `mk.ry.redollars.legacy`。使用 `-UnsignedRelease` 生成待签名 APK，再由仓库的 Build & Release 工作流在 legacy 分支执行 assembleRelease 并签名。
+使用 API 10 的 `android.jar` 编译应用，再由 R8 裁剪、D8 生成一个 DEX，最后校验签名。输出文件位于 `legacy/.cache/out/re-dollars-legacy-v0.5.1-测试版-debug01.apk`。包名为 `mk.ry.redollars.legacy.debug`，与正式版及主线测试版均可共存。正式包名为 `mk.ry.redollars.legacy`。使用 `-UnsignedRelease` 生成待签名 APK，再由仓库的 Build & Release 工作流在 legacy 分支执行 assembleRelease 并签名。
 
 默认执行本地 HTTP、文本解析、去重和翻页测试。加 `-Live` 可以联网检查服务器证书、错误主机名、缺失信任根、最新一页和前一页。桌面联网检查可通过 `-TestSocksPort <端口>` 使用本机 SOCKS 代理，此设置不会写入 APK。
 

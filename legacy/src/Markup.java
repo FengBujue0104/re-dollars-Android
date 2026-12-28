@@ -19,14 +19,20 @@ final class Markup {
         }
         return result;
     }
-    static CharSequence render(Feed f, boolean open) {
-        if (f.markup==null) return f.body;
+    static CharSequence render(Feed f, boolean open) { return render(f,open,false); }
+    static CharSequence render(Feed f, boolean open, boolean pictures) {
+        if (f.markup==null) return f.body.replace("［媒体］","［媒体 · 点按重新加载］");
         if (f.masked() && !open) {
             SpannableStringBuilder b=new SpannableStringBuilder("██████  点击展开");
             b.setSpan(new ForegroundColorSpan(0xff151515),0,6,33);
             return b;
         }
         String raw=f.visibleMarkup(open);
+        if (!pictures && !f.images.isEmpty()) raw=raw.replace("［媒体］","［图片 · 点按加载］");
+        if (pictures && !f.images.isEmpty()) {
+            for (java.net.URI u:f.images) if (!u.getPath().startsWith("/img/smiles/"))
+                raw=raw.replaceFirst("［媒体］","");
+        }
         SpannableStringBuilder b=new SpannableStringBuilder();
         Map<String,Integer> starts=new HashMap<String,Integer>();
         Matcher m=TAG.matcher(raw);
