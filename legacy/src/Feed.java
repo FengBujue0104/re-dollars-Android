@@ -8,7 +8,7 @@ import org.json.*;
 final class Feed {
     static final int MAX = 150;
     java.net.URI avatar;
-    List<java.net.URI> images=Collections.emptyList();
+    final boolean visual;
     final long id, seconds;
     final String author, body, markup, reactions;
     final long uid, reply;
@@ -22,6 +22,7 @@ final class Feed {
         this.uid = uid;
         this.reply = reply;
         this.markup = markup;
+        visual=Media.hasVisual(markup) || (reactions.length()>0 && Media.hasVisual(reactions));
         this.reactions = reactions;
         this.id = id;
         this.seconds = seconds;
@@ -33,7 +34,7 @@ final class Feed {
     private static final Pattern media = Pattern.compile(
         "(?is)\\[(img|audio|video|sticker|emoji|file)(?:=[^\\]]*)?\\].*?\\[/\\1\\]");
     private static final Pattern style = Pattern.compile(
-        "(?i)\\[/?(?:b|i|u|s|size|font|color|url|quote|align|code|user)(?:=[^\\]]*)?\\]");
+        "(?i)\\[/?(?:b|i|u|s|del|strike|strong|em|size|font|color|url|quote|align|code|user|center|left|right|small|big|sup|sub)(?:=[^\\]]*)?\\]");
     private static final Pattern mention = Pattern.compile("(?i)\\[user=[^\\]]*\\]");
 
     private static String shorten(String s, int limit) {
@@ -62,13 +63,20 @@ final class Feed {
     private static String reactions(JSONArray a) {
         if (a==null) return "";
         Map<String,Integer> counts = new LinkedHashMap<String,Integer>();
+        int remaining=640;
         for (int i=0;i<a.length() && i<300;i++) {
             JSONObject r=a.optJSONObject(i);
             if (r==null) continue;
             String e=r.optString("emoji","");
-            if (e.length()==0 || e.length()>16 || e.contains("\n")) continue;
+            if (e.length()==0 || e.length()>519 || e.contains("\n")) continue;
+            // Composite BMO reactions commonly exceed the old 16-character emoji limit.
+            if (e.length()>16 && !(e.startsWith("(bmoC") && Media.TOKEN.matcher(e).matches())) continue;
             Integer n=counts.get(e);
-            if (n!=null || counts.size()<8) counts.put(e,n==null ? 1 : n+1);
+            if (n!=null) counts.put(e,n+1);
+            else if (counts.size()<8 && e.length()<=remaining) {
+                counts.put(e,1);
+                remaining-=e.length();
+            }
         }
         StringBuilder result=new StringBuilder();
         for (String e: counts.keySet()) result.append(e).append(" ×").append(counts.get(e)).append("  ");
@@ -97,8 +105,7 @@ final class Feed {
             author = shorten(author,60);
             boolean plain = !obj.optBoolean("is_deleted") && !obj.optBoolean("is_html");
             String raw = plain && !obj.isNull("message") ? obj.optString("message","") : "";
-            String markup = plain && raw.length()<=4096 ? media.matcher(raw).replaceAll("［媒体］") : null;
-            if (markup!=null && mask.matcher(raw).find() && !mask.matcher(markup).find()) markup=null;
+            String markup = plain && raw.length()<=4096 ? raw : null;
             String body = obj.optBoolean("is_deleted") ? "［消息已删除］" :
                 obj.optBoolean("is_html") ? "［网页消息］" :
                 text(obj.isNull("message") ? "" : obj.optString("message",""));
@@ -106,14 +113,13 @@ final class Feed {
                 JSONObject quote = obj.optJSONObject("reply_details");
                 String target = quote == null || quote.isNull("nickname") ? "" :
                     quote.optString("nickname","").replace('\r',' ').replace('\n',' ').trim();
-                String prefix = "回复" + (target.length() == 0 ? "" : " " + shorten(target,30)) + "：";
+                String prefix = "回复" + (target.length() == 0 ? "" : " " + shorten(target,30).replace('[','［').replace(']','］')) + "：";
                 body = prefix + body;
                 if (markup!=null) markup = prefix + markup;
             }
             Feed row=new Feed(id, time, author, body, obj.optLong("uid"), plain ? obj.optLong("reply_to_id") : 0,
                 markup, plain ? reactions(obj.optJSONArray("reactions")) : "");
             if (plain && !obj.isNull("avatar")) row.avatar=Media.avatar(obj.optString("avatar",""));
-            if (markup!=null) row.images=Media.extract(raw);
             rows.add(row);
         }
         return merge(Collections.<Feed>emptyList(), rows, false);

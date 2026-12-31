@@ -36,6 +36,7 @@ public final class ReaderActivity extends Activity {
     private final ExecutorService socketWorker=Executors.newSingleThreadExecutor();
     private List<Feed> window = new ArrayList<Feed>();
     private Pictures pictures;
+    private int tapX=-1,tapY=-1;
     private SharedPreferences prefs, blocked;
     private String query="";
     private long revealed, reacting;
@@ -138,7 +139,7 @@ public final class ReaderActivity extends Activity {
             }
         });
         info.addView(auto,-2,-2);
-        more=label("  更多 ▾",15,0xffa3eddf,true);
+        more=label("  更多…",15,0xffa3eddf,true);
         more.setGravity(Gravity.CENTER);
         more.setMinHeight(dp(compact ? 30 : 36));
         more.setOnClickListener(new View.OnClickListener() {
@@ -173,16 +174,26 @@ public final class ReaderActivity extends Activity {
         body.addView(list,-1,-1);
         body.addView(empty,-1,-1);
         list.setEmptyView(empty);
+        list.setRecyclerListener(new AbsListView.RecyclerListener() {
+            public void onMovedToScrapHeap(View v) {
+                if (!(v instanceof LinearLayout)) return;
+                LinearLayout row=(LinearLayout)v;
+                pictures.reset(row.getChildAt(1));
+                releasePictures((LinearLayout)row.getChildAt(0),(LinearLayout)row.getChildAt(2));
+            }
+        });
         list.setAdapter(adapter);
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> p, View v, int i, long id) {
                 Feed f=rows.get(i);
-                if (f.masked() || (!prefs.getBoolean("images",false) && !f.images.isEmpty())) {
+                if (v.isInTouchMode() && tapX>=0 && pictures.previewInline(
+                        (TextView)((ViewGroup)v).getChildAt(1),tapX,tapY,f.masked())) return;
+                if (f.masked() || (!prefs.getBoolean("images",false) && f.visual)) {
                     revealed=revealed==id ? 0 : id;
                     adapter.notifyDataSetChanged();
                 }
                 else if (f.markup==null && (f.body.contains(Feed.HIDDEN) ||
-                    f.body.contains("［媒体］"))) reload(f.id);
+                    f.body.contains("［媒体］") || Media.hasVisual(f.body))) reload(f.id);
                 else actions(f);
             }
         });
@@ -372,7 +383,7 @@ public final class ReaderActivity extends Activity {
         super.onStart();
 
         write.setText(WriteActivity.hasAccount(this) ? "发言" : "登录");
-        if (WriteActivity.signedIn()==null) { unread=false; more.setText("  更多 ▾"); }
+        if (WriteActivity.signedIn()==null) { unread=false; more.setText("  更多…"); }
         foreground = true;
         if (prefs.getBoolean("images",false)) adapter.notifyDataSetChanged();
         connectLive();
@@ -631,7 +642,7 @@ public final class ReaderActivity extends Activity {
                                 shown.add(n); labels.add(n.label);
                             }
                             unread=!shown.isEmpty();
-                            more.setText(unread ? "  更多 ●" : "  更多 ▾");
+                            more.setText(unread ? "  更多 ●" : "  更多…");
                             status.setText("未读通知 · "+shown.size());
                             if (shown.isEmpty()) { toast("没有未读通知"); return; }
                             new AlertDialog.Builder(ReaderActivity.this).setTitle("未读通知 · 点按标记已读")
@@ -673,7 +684,7 @@ public final class ReaderActivity extends Activity {
                         if (who!=WriteActivity.signedIn()) return;
                         if (ok) {
                             unread=left>0;
-                            more.setText(unread ? "  更多 ●" : "  更多 ▾");
+                            more.setText(unread ? "  更多 ●" : "  更多…");
                         }
                         status.setText(ok ? "未读通知 · "+left : "未能确认已读状态");
                     }
@@ -687,6 +698,10 @@ public final class ReaderActivity extends Activity {
         if (revealed!=0) { revealed=0; adapter.notifyDataSetChanged(); }
     }
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (e.getAction()==MotionEvent.ACTION_DOWN) {
+            tapX=(int)e.getRawX();
+            tapY=(int)e.getRawY();
+        }
         if (revealed!=0 && e.getAction()==MotionEvent.ACTION_DOWN) {
             int[] xy=new int[2];
             list.getLocationOnScreen(xy);
@@ -817,7 +832,7 @@ public final class ReaderActivity extends Activity {
                             if (updated==null) status.setText("找不到该消息");
                             else {
                                 window=Feed.merge(window,Collections.singletonList(updated),false);
-                                if (!updated.masked() && !updated.images.isEmpty() && !prefs.getBoolean("images",false))
+                                if (!updated.masked() && updated.visual && !prefs.getBoolean("images",false))
                                     revealed=updated.id;
                                 filter();
                                 status.setText(updated.masked() ? "已加载，点按展开" :
@@ -907,6 +922,18 @@ public final class ReaderActivity extends Activity {
         });
     }
 
+    private void releasePictures(LinearLayout title,LinearLayout strip) {
+        for (int i=0;i<strip.getChildCount();i++) {
+            ViewGroup line=(ViewGroup)strip.getChildAt(i);
+            for (int j=0;j<line.getChildCount();j++) pictures.reset(line.getChildAt(j));
+        }
+        strip.removeAllViews();
+        if (title.getChildCount()>2) {
+            pictures.reset(title.getChildAt(2));
+            title.removeViewAt(2);
+        }
+    }
+
     private final class Rows extends BaseAdapter {
         public int getCount() { return rows.size(); }
         public Feed getItem(int position) { return rows.get(position); }
@@ -926,7 +953,7 @@ public final class ReaderActivity extends Activity {
                 TextView content = label("",16,NAVY,false);
                 content.setPadding(0,dp(compact ? 2 : 4),0,0);
                 item.addView(content,-1,-2);
-                item.addView(box(false,paper,0,0),-1,-2);
+                item.addView(box(true,paper,0,0),-1,-2);
             }
             Feed row = getItem(position);
             LinearLayout title = (LinearLayout)item.getChildAt(0);
@@ -938,29 +965,33 @@ public final class ReaderActivity extends Activity {
             content.setTextColor(ink);
             content.setTextSize(size);
             boolean automatic=prefs.getBoolean("images",false);
-            boolean display=automatic || row.id==revealed;
-            content.setText(Markup.render(row,row.id==revealed,display));
-            content.setVisibility(content.length()==0 && row.reactions.length()==0 && row.id!=revealed ? View.GONE : View.VISIBLE);
-            if (row.id==revealed) content.append("  · 点击收起");
-            if (row.reactions.length()>0) content.append("\n"+row.reactions);
+            boolean display=(automatic || row.id==revealed) && foreground;
+            Markup.Result rendered=Markup.render(row,row.id==revealed,display,content.getTextSize());
+            pictures.bindText(content,rendered,row.masked());
+            content.setVisibility(content.length()==0 ? View.GONE : View.VISIBLE);
             LinearLayout strip=(LinearLayout)item.getChildAt(2);
-            for (int i=0;i<strip.getChildCount();i++) pictures.reset(strip.getChildAt(i));
-            strip.removeAllViews();
-            if (title.getChildCount()>2) {
-                pictures.reset(title.getChildAt(2));
-                title.removeViewAt(2);
-            }
+            releasePictures(title,strip);
             if (display && foreground) {
                 if (automatic && row.avatar!=null) {
                     ImageView avatar=new ImageView(ReaderActivity.this);
                     title.addView(avatar,dp(26),dp(26));
                     pictures.bind(avatar,row.avatar,false);
                 }
-                if (!row.masked() || row.id==revealed) for (java.net.URI u:row.images) {
+                LinearLayout line=null;
+                int width=getResources().getDisplayMetrics().widthPixels-dp(32);
+                int count=rendered.photos.size();
+                int columns=Math.max(1,Math.min(3,width/dp(64)));
+                int edge=count==1 ? Math.min(dp(112),width) : Math.min(dp(76),width/columns);
+                if (count==4 && columns>2) columns=2;
+                for (int i=0;i<count;i++) {
+                    if (i%columns==0) {
+                        line=box(false,paper,0,0);
+                        strip.addView(line,-1,-2);
+                    }
                     ImageView v=new ImageView(ReaderActivity.this);
-                    int edge=row.images.size()==1 && !u.getPath().startsWith("/img/smiles/") ? 112 : 64;
-                    strip.addView(v,dp(edge),dp(edge));
-                    pictures.bind(v,u,row.masked());
+                    v.setPadding(dp(2),dp(2),dp(2),dp(2));
+                    line.addView(v,edge,edge);
+                    pictures.bind(v,rendered.photos.get(i),row.masked());
                 }
             }
             return item;

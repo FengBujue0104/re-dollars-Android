@@ -83,6 +83,12 @@ public final class ReaderChecks extends Instrumentation {
         Bundle result = new Bundle();
         int code = Activity.RESULT_CANCELED;
         try {
+            if ("markup".equals(mode)) {
+                mk.ry.redollars.legacy.MarkupCheck.run(this,result);
+                result.putString("result","PASS");
+                code=Activity.RESULT_OK;
+                return;
+            }
             if ("account".equals(mode)) {
                 mk.ry.redollars.legacy.AccountCheck.run(this);
                 result.putString("result","PASS");
@@ -101,6 +107,12 @@ public final class ReaderChecks extends Instrumentation {
                 return;
             }
             waitForPage();
+            if ("rows".equals(mode)) {
+                mk.ry.redollars.legacy.MarkupCheck.rows(this,screen,list,result);
+                result.putString("result","PASS");
+                code=Activity.RESULT_OK;
+                return;
+            }
             report("launch");
             if (list == null || previous == null || latest == null || auto == null) throw new AssertionError("Missing views");
             if ("offline".equals(mode) || "empty".equals(mode)) {

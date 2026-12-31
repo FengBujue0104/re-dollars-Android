@@ -28,6 +28,10 @@ public final class PictureCheck {
     private static File fixture(String name) { return new File("/data/local/tmp/"+name); }
     private static URI seed(Activity a,File file) throws Exception {
         URI u=URI.create("https://lsky.ry.mk/test/"+file.getName());
+        seed(a,file,u);
+        return u;
+    }
+    static void seed(Activity a,File file,URI u) throws Exception {
         StringBuilder name=new StringBuilder();
         for (byte b:MessageDigest.getInstance("SHA-256").digest(u.toASCIIString().getBytes("UTF-8")))
             name.append(Integer.toHexString((b&255)+256).substring(1));
@@ -35,7 +39,6 @@ public final class PictureCheck {
         FileInputStream in=new FileInputStream(file);
         FileOutputStream out=new FileOutputStream(new File(dir,name.toString()));
         try { Media.copy(in,out); } finally { in.close(); out.close(); }
-        return u;
     }
     private static ImageView image(View root) {
         if (root instanceof ImageView && ((ImageView)root).getDrawable() instanceof BitmapDrawable)
@@ -115,7 +118,7 @@ public final class PictureCheck {
         report.putString("gifThumbnail","OK");
         FileInputStream stream=new FileInputStream(fixture("smile.gif"));
         AnimatedSmile gif;
-        try { gif=AnimatedSmile.read(stream,32,32); } finally { stream.close(); }
+        try { gif=AnimatedSmile.read(stream,32,32,112); } finally { stream.close(); }
         require(gif!=null,"gif decode");
         gif.setBounds(0,0,48,48);
         Bitmap first=Bitmap.createBitmap(48,48,Bitmap.Config.ARGB_8888);

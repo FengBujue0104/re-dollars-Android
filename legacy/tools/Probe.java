@@ -139,19 +139,28 @@ public class Probe {
         System.out.println("Certificate checks OK: valid chain, wrong name, missing issuer");
     }
     public static void main(String[] args) throws Exception {
-        check(!Media.animate(new byte[]{0,1,2}));
+        try { new GifFrames(new byte[]{0,1,2}); throw new AssertionError(); } catch (IOException expected) {}
         check(Media.sample(200,160,112)==1);
         String cdn="https://lsky.ry.mk/i/2026/12/27/pic.webp";
         check(Media.result(new org.json.JSONObject("{\"status\":false,\"url\":\""+cdn+"\"}"))==null);
         check(Media.result(new org.json.JSONObject("{\"data\":{\"url\":\""+cdn+"\"}}")).toString().equals(cdn));
-        check(Media.extract("[img]"+cdn+"[/img]").get(0).toString().equals(cdn));
+        check(Media.hasVisual("[img]"+cdn+"[/img]"));
         check(Media.result(new org.json.JSONObject("{\"data\":{\"links\":{\"url\":\"[img]"+cdn+"[/img]\"}}}")).toString().equals(cdn));
         check(Media.parse("http://up.ry.mk/a")==null && Media.parse("https://up.ry.mk@localhost/a")==null);
         check(Media.parse("https://up.ry.mk:8443/a")==null && Media.parse("https://up.ry.mk/a\r\nX:bad")==null);
         check(Media.sample(4000,3000,640)==8 && Media.sample(72,60,72)==1);
-        check(Media.extract("(bgm67)(bgm01)(bgm02)(bgm03)").size()==3);
+        check(Media.hasVisual("[emoji](BGM67)[/emoji]") && Media.hasVisual("(bmoCAA)"));
+        check(!Media.hasVisual("[code](bgm67)[img]"+cdn+"[/img][/code]"));
+        check(!Media.hasVisual("[sticker]http://localhost/x[/sticker]"));
+        check(!Media.hasVisual("(bgm999)") && !Media.hasVisual("[audio]"+cdn+"[/audio]"));
+        check(Media.hasVisual("[STICKER]/i/test.webp[/STICKER]"));
+        java.util.regex.Matcher tags=Media.TOKEN.matcher("[img=100x100]http://lsky.ry.mk/i/test.jpg?a=1&amp;b=2[/img](BLAKE_05)(musume_6)");
+        check(tags.find() && Media.photo(tags).toString().equals("https://lsky.ry.mk/i/test.jpg?a=1&b=2"));
+        check(tags.find() && Media.icon(tags).endsWith("/blake/blake_05.gif"));
+        check(tags.find() && Media.icon(tags).endsWith("/musume/musume_06.gif"));
+        check(Media.hasVisual("(bgm67)(bgm01)(bgm02)(bgm03)"));
         Feed photo=Feed.parse("[{\"id\":1,\"timestamp\":2,\"avatar\":\"1.jpg\",\"message\":\"[mask][img]https://up.ry.mk/a.jpg[/img][/mask]\"}]").get(0);
-        check(photo.masked() && photo.images.size()==1 && photo.avatar!=null && !photo.body.contains("a.jpg"));
+        check(photo.masked() && photo.visual && photo.avatar!=null && !photo.body.contains("a.jpg"));
         check(Media.result(new org.json.JSONObject("{\"data\":{\"links\":{\"url\":\"/test.jpg\"}}}")).toString().equals("https://up.ry.mk/test.jpg"));
         ByteArrayOutputStream mediaOut=new ByteArrayOutputStream();
         String data="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n";
@@ -170,7 +179,7 @@ public class Probe {
         } finally { temp.delete(); }
         for (int i=0;i<10000;i++) {
             check(Media.sample(32768,1024,640)==32);
-            check(Media.extract("[img]https://up.ry.mk/a.jpg[/img](bgm67)(bgm03)").size()==3);
+            check(Media.hasVisual("[img]https://up.ry.mk/a.jpg[/img](bgm67)(bgm03)"));
         }
         try { Media.sample(30000,30000,72); throw new AssertionError(); } catch (IOException expected) {}
         System.out.println("media checks passed");

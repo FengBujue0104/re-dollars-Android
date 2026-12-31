@@ -18,6 +18,24 @@ final class Pictures {
     private final ThreadPoolExecutor queue=new ThreadPoolExecutor(1,1,10,TimeUnit.SECONDS,
         new ArrayBlockingQueue<Runnable>(40),new ThreadPoolExecutor.DiscardOldestPolicy());
     private final LinkedHashMap<URI,Bitmap> thumbs=new LinkedHashMap<URI,Bitmap>(16,.75f,true);
+    private final Bmo bmo=new Bmo();
+    // Worker-only cache. Copies share immutable bitmaps but have separate draw callbacks.
+    private final LinkedHashMap<String,Object> symbols=new LinkedHashMap<String,Object>(16,.75f,true);
+    private int symbolBytes;
+    private int symbolGeneration;
+    private static int footprint(Object symbol) {
+        if (symbol instanceof AnimatedSmile) return ((AnimatedSmile)symbol).footprint();
+        Bitmap bmp=(Bitmap)symbol;
+        return bmp.getRowBytes()*bmp.getHeight();
+    }
+    private void remember(String key,Object symbol) {
+        symbols.put(key,symbol);
+        symbolBytes+=footprint(symbol);
+        while (symbolBytes>768*1024 || symbols.size()>48) {
+            String oldest=symbols.keySet().iterator().next();
+            symbolBytes-=footprint(symbols.remove(oldest));
+        }
+    }
     private volatile Transport active;
     private Dialog dialog;
     private TextView hint;
@@ -32,10 +50,15 @@ final class Pictures {
     private static final class Ticket {
         volatile boolean valid=true;
         int epoch;
+        java.util.List<InlineIcon> icons;
     }
     Pictures(Activity a) { owner=a; }
     void reset(View v) {
-        if (v.getTag() instanceof Ticket) ((Ticket)v.getTag()).valid=false;
+        if (v.getTag() instanceof Ticket) {
+            Ticket t=(Ticket)v.getTag();
+            t.valid=false;
+            if (t.icons!=null) for (InlineIcon icon:t.icons) icon.clear();
+        }
         v.setTag(null);
         if (v instanceof ImageView) {
             ImageView view=(ImageView)v;
@@ -61,7 +84,7 @@ final class Pictures {
             if (!token.valid || token.epoch!=generation || Thread.currentThread().isInterrupted())
                 throw new InterruptedIOException();
             Transport.Reply r=t.transfer(u,null,null,out);
-            if (r.code!=200 || !r.type.startsWith("image/")) throw new IOException();
+            if (r.code!=200 || !(Media.MANIFEST.equals(u) ? r.type.startsWith("application/json") : r.type.startsWith("image/"))) throw new IOException();
         } finally { active=null; }
     }
 
@@ -146,7 +169,7 @@ final class Pictures {
         BitmapFactory.Options o=bounds(f);
         int width=o.outWidth,height=o.outHeight;
         if (x<0 && "image/gif".equalsIgnoreCase(o.outMimeType)) {
-            AnimatedSmile gif=AnimatedSmile.read(in,width,height);
+            AnimatedSmile gif=AnimatedSmile.read(in,width,height,max);
             if (gif!=null) return gif;
         }
         in.getChannel().position(0);
@@ -176,6 +199,62 @@ final class Pictures {
         }
         return bitmap;
     }
+    private Object read(URI u,boolean secret,Ticket token,int size,float x,float y) throws Exception {
+        if (secret) return privateImage(u,token,size,x,y);
+        File f=fetch(u,token);
+        try {
+            FileInputStream in=new FileInputStream(f);
+            try { return token.valid ? decode(in,size,x,y) : null; }
+            finally { in.close(); }
+        } catch (IOException e) {
+            f.delete();
+            throw e;
+        } finally { if (f.getName().endsWith(".part")) f.delete(); }
+    }
+
+    // One job per text row. Rebinding invalidates all of its pending icons together.
+    void bindText(TextView view,Markup.Result rendered,boolean secret) {
+        reset(view);
+        view.setText(rendered.text);
+        if (rendered.icons.isEmpty()) return;
+        Ticket t=new Ticket();
+        t.epoch=generation;
+        t.icons=rendered.icons;
+        view.setTag(t);
+        queue.execute(new Runnable() { public void run() {
+            Bmo.Source source=new Bmo.Source() {
+                public byte[] manifest() throws Exception {
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                    download(Media.MANIFEST,t,bytes);
+                    return bytes.toByteArray();
+                }
+                public Bitmap part(URI u) throws Exception { return (Bitmap)read(u,secret,t,THUMB,-1,-1); }
+            };
+            if (symbolGeneration!=t.epoch) {
+                symbols.clear();
+                symbolBytes=0;
+                symbolGeneration=t.epoch;
+            }
+            for (InlineIcon icon:t.icons) {
+                if (!t.valid || generation!=t.epoch) return;
+                Object result=secret ? null : symbols.get(icon.key);
+                if (result==null) try {
+                    result=icon.key.startsWith("bmoC") ? bmo.render(icon.key,source) :
+                        read(URI.create(icon.key),secret,t,THUMB,-1,-1);
+                    if (result!=null && !secret) remember(icon.key,result);
+                } catch (Exception | OutOfMemoryError ignored) {}
+                final Object decoded=result instanceof AnimatedSmile ? ((AnimatedSmile)result).copy() : result;
+                owner.runOnUiThread(new Runnable() { public void run() {
+                    if (t.valid && generation==t.epoch) {
+                        icon.set(view,decoded instanceof Bitmap ?
+                            new android.graphics.drawable.BitmapDrawable(owner.getResources(),(Bitmap)decoded) :
+                            (AnimatedSmile)decoded);
+                    }
+                }});
+            }
+        }});
+    }
+
     private void load(ImageView v,URI u,boolean secret,int size,float x,float y) {
         reset(v);
         if (size==THUMB && !secret && thumbs.containsKey(u)) { v.setImageBitmap(thumbs.get(u)); return; }
@@ -187,18 +266,8 @@ final class Pictures {
         queue.execute(new Runnable() { public void run() {
             if (!token.valid || token.epoch!=generation) return;
             Object result=null;
-            File f=null;
-            try {
-                if (secret) result=privateImage(u,token,size,x,y);
-                else {
-                    f=fetch(u,token);
-                    FileInputStream in=new FileInputStream(f);
-                    try { if (token.valid) result=decode(in,size,x,y); }
-                    finally { in.close(); }
-                }
-            } catch (Exception | OutOfMemoryError ignored) {
-                if (f!=null) f.delete();
-            } finally { if (f!=null && f.getName().endsWith(".part")) f.delete(); }
+            try { result=read(u,secret,token,size,x,y); }
+            catch (Exception | OutOfMemoryError ignored) {}
             Bitmap bitmap=result instanceof Bitmap ? (Bitmap)result : null;
             AnimatedSmile animation=result instanceof AnimatedSmile ? (AnimatedSmile)result : null;
             owner.runOnUiThread(new Runnable() { public void run() {
@@ -247,36 +316,55 @@ final class Pictures {
         v.setScaleType(ImageView.ScaleType.FIT_CENTER);
         v.setContentDescription("点按查看图片");
         v.setOnClickListener(new View.OnClickListener() { public void onClick(View view) {
-            ImageView large=new ImageView(owner);
-            large.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            dialog=new Dialog(owner,android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-            LinearLayout root=new LinearLayout(owner);
-            root.setOrientation(LinearLayout.VERTICAL);
-            hint=new TextView(owner);
-            hint.setText("加载中…");
-            hint.setTextColor(Color.WHITE);
-            hint.setGravity(Gravity.CENTER);
-            root.addView(hint,-1,-2);
-            root.addView(large,new LinearLayout.LayoutParams(-1,0,1));
-            LinearLayout actions=new LinearLayout(owner);
-            Button close=new Button(owner),external=new Button(owner);
-            close.setText("关闭"); external.setText("浏览器打开");
-            close.setTextSize(13); external.setTextSize(13);
-            close.setOnClickListener(new View.OnClickListener() { public void onClick(View button) { dialog.dismiss(); } });
-            external.setOnClickListener(new View.OnClickListener() { public void onClick(View button) {
-                try { owner.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u.toASCIIString()))); }
-                catch (ActivityNotFoundException e) { Toast.makeText(owner,"未找到浏览器",Toast.LENGTH_SHORT).show(); }
-            }});
-            actions.addView(close,new LinearLayout.LayoutParams(0,-2,1));
-            actions.addView(external,new LinearLayout.LayoutParams(0,-2,1));
-            root.addView(actions,-1,-2);
-            dialog.setContentView(root);
-            dialog.setOnDismissListener(new DialogInterface.OnDismissListener() { public void onDismiss(DialogInterface d) { reset(large); } });
-            dialog.show();
-            dialog.getWindow().setLayout(-1,-1);
-            load(large,u,secret,fullEdge(),-1,-1);
+            preview(u,secret);
         }});
         v.setFocusable(false);
         load(v,u,secret,THUMB,-1,-1);
+    }
+
+    boolean previewInline(TextView view,int screenX,int screenY,boolean secret) {
+        if (!(view.getTag() instanceof Ticket) || view.getVisibility()!=View.VISIBLE) return false;
+        Ticket token=(Ticket)view.getTag();
+        int[] origin=new int[2];
+        view.getLocationOnScreen(origin);
+        int x=screenX-origin[0]-view.getTotalPaddingLeft()+view.getScrollX();
+        int y=screenY-origin[1]-view.getTotalPaddingTop()+view.getScrollY();
+        for (InlineIcon icon:token.icons) {
+            if (icon.contains(x,y) && !icon.key.startsWith("bmoC")) {
+                preview(URI.create(icon.key),secret);
+                return true;
+            }
+        }
+        return false;
+    }
+    private void preview(URI u,boolean secret) {
+        ImageView large=new ImageView(owner);
+        large.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        dialog=new Dialog(owner,android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        LinearLayout root=new LinearLayout(owner);
+        root.setOrientation(LinearLayout.VERTICAL);
+        hint=new TextView(owner);
+        hint.setText("加载中…");
+        hint.setTextColor(Color.WHITE);
+        hint.setGravity(Gravity.CENTER);
+        root.addView(hint,-1,-2);
+        root.addView(large,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout actions=new LinearLayout(owner);
+        Button close=new Button(owner),external=new Button(owner);
+        close.setText("关闭"); external.setText("浏览器打开");
+        close.setTextSize(13); external.setTextSize(13);
+        close.setOnClickListener(new View.OnClickListener() { public void onClick(View button) { dialog.dismiss(); } });
+        external.setOnClickListener(new View.OnClickListener() { public void onClick(View button) {
+            try { owner.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u.toASCIIString()))); }
+            catch (ActivityNotFoundException e) { Toast.makeText(owner,"未找到浏览器",Toast.LENGTH_SHORT).show(); }
+        }});
+        actions.addView(close,new LinearLayout.LayoutParams(0,-2,1));
+        actions.addView(external,new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(actions,-1,-2);
+        dialog.setContentView(root);
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() { public void onDismiss(DialogInterface d) { reset(large); } });
+        dialog.show();
+        dialog.getWindow().setLayout(-1,-1);
+        load(large,u,secret,fullEdge(),-1,-1);
     }
 }

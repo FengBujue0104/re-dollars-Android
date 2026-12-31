@@ -29,6 +29,7 @@ public final class WriteActivity extends Activity {
     private EditText email, password, answer, text;
     private ImageView image;
     private Button attach, submit, change, logout, webLogin;
+    private android.app.AlertDialog logoutDialog;
     private String webSession;
     private String failure;
     private CheckBox remember;
@@ -101,7 +102,20 @@ public final class WriteActivity extends Activity {
         page.addView(form,-1,-2);
         heading = label("",19,INK);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
-        form.addView(heading,-1,-2);
+        LinearLayout account=new LinearLayout(this);
+        account.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setSingleLine(true);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        account.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        logout=new Button(this);
+        logout.setText("退出登录");
+        logout.setTextSize(13);
+        logout.setMinHeight(dp(44));
+        logout.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { confirmLogout(); }
+        });
+        account.addView(logout,-2,-2);
+        form.addView(account,-1,-2);
         if (compat) form.addView(label("花屏兼容模式 · 此页允许截屏",12,TEAL),-1,-2);
         note = label("",13,TEAL);
         form.addView(note,-1,-2);
@@ -152,15 +166,26 @@ public final class WriteActivity extends Activity {
         webLogin = button("使用 Bangumi 网页登录",false,new View.OnClickListener() {
             public void onClick(View v) { openLoginPage(); }
         });
-        logout = button("退出登录",false,new View.OnClickListener() {
-            public void onClick(View v) {
-                save(null,false);
-                draft=""; text.setText(""); finish();
-            }
-        });
         setContentView(page);
         render();
         if (current == null) start(saved().length()>0 ? Task.RESTORE : Task.CHALLENGE);
+    }
+    private void confirmLogout() {
+        if (running!=null || destroyed || (logoutDialog!=null && logoutDialog.isShowing())) return;
+        final Site.Session account=current;
+        logoutDialog=new android.app.AlertDialog.Builder(this)
+            .setTitle("退出登录？")
+            .setMessage(text.length()>0 ? "退出会清除未发送的草稿和本机登录状态。" : "将清除本机登录状态。")
+            .setNegativeButton("取消",null)
+            .setPositiveButton("确认退出",new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d,int which) {
+                    if (running!=null || destroyed || current!=account) return;
+                    save(null,false);
+                    draftUid=0; draft=""; webSession=null;
+                    text.setText("");
+                    finish();
+                }
+            }).show();
     }
     private void message(String content) {
         note.setText(content);
@@ -185,6 +210,7 @@ public final class WriteActivity extends Activity {
                 return;
             }
             note.setText("消息将公开发布到 Bangumi Dollars");
+            text.requestFocus();
             if (draftUid == current.uid) text.setText(draft);
             String prefix=getIntent().getStringExtra("prefix");
             if (prefix!=null) {
@@ -473,6 +499,7 @@ public final class WriteActivity extends Activity {
         if (current!=null && text!=null && text.length()>0) {
             draftUid=current.uid; draft=text.getText().toString();
         }
+        if (logoutDialog!=null) logoutDialog.dismiss();
         destroyed=true; uploadTimeout.run(); main.removeCallbacksAndMessages(null); closeWire();
         worker.shutdownNow(); super.onDestroy();
     }

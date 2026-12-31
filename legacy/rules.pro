@@ -39,3 +39,4 @@
 
 -keep class mk.ry.redollars.legacy.Media { *; }
 -keep class mk.ry.redollars.legacy.WebImage { *; }
+-keep class mk.ry.redollars.legacy.GifFrames** { *; }

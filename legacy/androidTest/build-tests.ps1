@@ -9,7 +9,7 @@ $out = Join-Path $Cache 'instrumentation'
 New-Item -ItemType Directory -Force "$out/classes","$out/dex" | Out-Null
 Push-Location $PSScriptRoot
 try {
-    & javac -source 8 -target 8 -Xlint:-options -encoding UTF-8 -bootclasspath $api -cp "$Cache/out/app.jar" -d "$out/classes" ReaderChecks.java AccountCheck.java PictureCheck.java
+    & javac -source 8 -target 8 -Xlint:-options -encoding UTF-8 -bootclasspath $api -cp "$Cache/out/app.jar" -d "$out/classes" ReaderChecks.java AccountCheck.java PictureCheck.java MarkupCheck.java
     & jar cf "$out/tests.jar" -C "$out/classes" .
     & java -cp "$bt/lib/d8.jar" com.android.tools.r8.D8 --release --lib $api --classpath "$Cache/out/app.jar" --min-api 10 --output "$out/dex" "$out/tests.jar"
     & "$bt/aapt.exe" package -f -M AndroidManifest.xml -I $api -F "$out/base.apk" "$out/dex"

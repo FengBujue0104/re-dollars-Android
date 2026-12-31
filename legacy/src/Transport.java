@@ -49,7 +49,7 @@ final class Transport implements Site.Endpoint {
                 out.write(ascii("GET "+path+" HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\nAccept-Encoding: identity\r\n\r\n"));
             }
             out.flush();
-            return response(channel.getInputStream(),true,target,file==null ? Media.MAX : 32768);
+            return response(channel.getInputStream(),true,target,Media.MANIFEST.equals(uri) ? 131072 : file==null ? Media.MAX : 32768);
         } finally { disconnect(); }
     }
 
