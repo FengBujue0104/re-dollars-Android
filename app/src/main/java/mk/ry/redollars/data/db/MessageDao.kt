@@ -25,8 +25,12 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): MessageEntity?
 
-    @Query("UPDATE messages SET isDeleted = 1 WHERE id = :id")
+    @Query("UPDATE messages SET isDeleted = 1, previewsJson = NULL WHERE id = :id")
     suspend fun markDeleted(id: Long)
+
+    // The WS echo may have arrived first. Keep its fresh metadata when the text already matches.
+    @Query("UPDATE messages SET message = :content, previewsJson = NULL WHERE id = :id AND isDeleted = 0 AND message != :content")
+    suspend fun updateEditedText(id: Long, content: String)
 
     @Query("DELETE FROM messages")
     suspend fun clearAll()

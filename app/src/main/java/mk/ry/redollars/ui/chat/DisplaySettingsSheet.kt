@@ -123,6 +123,12 @@ fun DisplaySettingsSheet(
                 onChecked = { v -> onChange { it.copy(autoLoadMediaPreviews = v) } },
             )
             SwitchRow(
+                title = "链接预览",
+                caption = "显示链接标题、摘要和来源。封面跟随上方的自动加载设置",
+                checked = prefs.showLinkPreviews,
+                onChecked = { v -> onChange { it.copy(showLinkPreviews = v) } },
+            )
+            SwitchRow(
                 title = "显示贴贴",
                 caption = "长按菜单顶部的快捷表情行；菜单里的回复、复制不受影响",
                 checked = prefs.showQuickReactions,

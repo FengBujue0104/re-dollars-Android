@@ -56,7 +56,7 @@ val AppJson: Json = Json {
 
 /**
  * A single chat message (subset of the backend EnrichedMessage currently used by the app).
- * Unknown fields (image_meta, link_previews...) are ignored.
+ * Unknown fields (such as image_meta) are ignored.
  */
 @Serializable
 data class MessageDto(
@@ -74,6 +74,9 @@ data class MessageDto(
     val replyToId: Long? = null,
     @SerialName("reply_details") val replyDetails: ReplyDetails? = null,
     val reactions: List<ReactionDto> = emptyList(),
+    @SerialName("link_previews")
+    @Serializable(with = LinkPreviewsSerializer::class)
+    val linkPreviews: Map<String, LinkPreview> = emptyMap(),
 )
 
 /** One user's emoji reaction. `emoji` is unicode or a smiley code like `(bgm67)`. */

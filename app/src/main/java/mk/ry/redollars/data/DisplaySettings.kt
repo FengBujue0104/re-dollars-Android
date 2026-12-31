@@ -27,6 +27,8 @@ data class DisplayPrefs(
     /** [img] blocks and video poster frames load immediately; off shows tap-to-load
      *  placeholders instead. Stickers/smilies stay inline text-sized media. */
     val autoLoadMediaPreviews: Boolean = true,
+    /** Show server-provided cards for links in the chat body. */
+    val showLinkPreviews: Boolean = true,
     /** Quick-reaction emoji row at the top of the long-press menu. */
     val showQuickReactions: Boolean = true,
     /** Side length multiplier for the musume/blake dynamic emojis. */
@@ -62,6 +64,7 @@ class DisplaySettings @Inject constructor(@ApplicationContext context: Context) 
             .putBoolean(KEY_ALIGN_RIGHT, next.alignOwnRight)
             .putBoolean(KEY_OTHER_AVATARS, next.showOtherAvatars)
             .putBoolean(KEY_AUTO_MEDIA, next.autoLoadMediaPreviews)
+            .putBoolean(KEY_LINK_PREVIEWS, next.showLinkPreviews)
             .putBoolean(KEY_QUICK_REACTIONS, next.showQuickReactions)
             .putString(KEY_BUBU_SCALE, next.bubuScale.name)
             .putBoolean(KEY_YOUTUBE_VIDEO, next.youtubeVideoPlayback)
@@ -78,6 +81,7 @@ class DisplaySettings @Inject constructor(@ApplicationContext context: Context) 
         alignOwnRight = store.getBoolean(KEY_ALIGN_RIGHT, true),
         showOtherAvatars = store.getBoolean(KEY_OTHER_AVATARS, true),
         autoLoadMediaPreviews = store.getBoolean(KEY_AUTO_MEDIA, true),
+        showLinkPreviews = store.getBoolean(KEY_LINK_PREVIEWS, true),
         showQuickReactions = store.getBoolean(KEY_QUICK_REACTIONS, true),
         bubuScale = store.getString(KEY_BUBU_SCALE, null)
             ?.let { runCatching { BubuScale.valueOf(it) }.getOrNull() }
@@ -95,6 +99,7 @@ class DisplaySettings @Inject constructor(@ApplicationContext context: Context) 
         const val KEY_ALIGN_RIGHT = "align_own_right"
         const val KEY_OTHER_AVATARS = "show_other_avatars"
         const val KEY_AUTO_MEDIA = "auto_load_media_previews"
+        const val KEY_LINK_PREVIEWS = "show_link_previews"
         const val KEY_QUICK_REACTIONS = "show_quick_reactions"
         const val KEY_BUBU_SCALE = "bubu_scale"
         const val KEY_YOUTUBE_VIDEO = "youtube_video_playback"

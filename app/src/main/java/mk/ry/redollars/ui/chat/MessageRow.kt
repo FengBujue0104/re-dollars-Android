@@ -313,7 +313,10 @@ fun MessageRow(
                                     LocalAutoLoadMedia provides prefs.autoLoadMediaPreviews,
                                     LocalBubuScale provides prefs.bubuScale,
                                 ) {
-                                    BBCodeMessage(m.message)
+                                    BBCodeMessage(
+                                        message = m.message,
+                                        previews = if (prefs.showLinkPreviews) m.linkPreviews else emptyMap(),
+                                    )
                                 }
                             }
                         }

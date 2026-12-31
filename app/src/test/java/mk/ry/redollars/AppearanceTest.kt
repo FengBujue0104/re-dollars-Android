@@ -38,6 +38,18 @@ class AppearanceTest {
         assertFalse(prefs.showOtherAvatars)
     }
 
+    @Test fun linkCardsAndAutomaticMediaAreIndependentAndPersistent() {
+        assertTrue(DisplaySettings(context).prefs.value.showLinkPreviews)
+        for (show in listOf(false, true)) for (media in listOf(false, true)) {
+            DisplaySettings(context).update { it.copy(showLinkPreviews = show) }
+            DisplaySettings(context).update { it.copy(autoLoadMediaPreviews = media) }
+            val restored = DisplaySettings(context).prefs.value
+            assertEquals(show, restored.showLinkPreviews)
+            assertEquals(media, restored.autoLoadMediaPreviews)
+            assertFalse(restored.showOtherAvatars)
+        }
+    }
+
     @Test fun allCombinationsSurviveRestartWithoutChangingAvatarSetting() {
         for (monet in listOf(true, false)) for (glass in listOf(true, false)) {
             DisplaySettings(context).update { it.copy(monet = monet) }

@@ -28,8 +28,8 @@ android {
         applicationId = "mk.ry.redollars"
         minSdk = 26
         targetSdk = 36
-        versionCode = 31
-        versionName = "1.9.1"
+        versionCode = 32
+        versionName = "1.9.2"
     }
 
     signingConfigs {
@@ -51,7 +51,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            versionNameSuffix = "-测试版-debug03"
+            versionNameSuffix = "-测试版-debug01"
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
@@ -64,7 +64,7 @@ android {
             initWith(getByName("release"))
             matchingFallbacks += "release"
             applicationIdSuffix = ".debug"
-            versionNameSuffix = "-测试版-debug06"
+            versionNameSuffix = "-测试版-debug01"
             signingConfig = signingConfigs.getByName("debug")
         }
     }

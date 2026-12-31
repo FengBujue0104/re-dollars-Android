@@ -615,9 +615,7 @@ class MessageRepository @Inject constructor(
         val token = authToken?.takeIf { verified } ?: return false
         val ok = runCatching { rest.editMessage(id, content, token) }.getOrDefault(false)
         if (ok) {
-            dao.getById(id)?.let { row ->
-                dao.upsertAll(listOf(row.copy(message = content)))
-            }
+            reactionMutex.withLock { dao.updateEditedText(id, content) }
         } else {
             log("Edit failed (msg=$id)")
         }

@@ -5,7 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
-@Database(entities = [MessageEntity::class], version = 3, exportSchema = false)
+@Database(entities = [MessageEntity::class], version = 4, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
 
@@ -22,7 +22,12 @@ abstract class AppDatabase : RoomDatabase() {
                 ).addMigrations(
                     object : androidx.room.migration.Migration(1, 2) { override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {} },
                     object : androidx.room.migration.Migration(2, 3) { override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {} },
-                    object : androidx.room.migration.Migration(1, 3) { override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {} }
+                    object : androidx.room.migration.Migration(1, 3) { override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {} },
+                    object : androidx.room.migration.Migration(3, 4) {
+                        override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            db.execSQL("ALTER TABLE messages ADD COLUMN previewsJson TEXT")
+                        }
+                    },
                 )
                 // The message cache is disposable (rebuilt by syncNewer), so a missed
                 // migration must cost a cache rebuild, never a startup crash. The

@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import kotlinx.serialization.builtins.ListSerializer
 import mk.ry.redollars.net.AppJson
+import mk.ry.redollars.net.LinkPreviewsSerializer
 import mk.ry.redollars.net.MessageDto
 import mk.ry.redollars.net.ReactionDto
 import mk.ry.redollars.net.ReplyDetails
@@ -27,6 +28,7 @@ data class MessageEntity(
     val replyJson: String?,
     /** List<ReactionDto> serialized to JSON, or null when empty. */
     val reactionsJson: String?,
+    val previewsJson: String? = null,
 )
 
 fun MessageDto.toEntity() = MessageEntity(
@@ -41,6 +43,8 @@ fun MessageDto.toEntity() = MessageEntity(
     isDeleted = isDeleted,
     replyToId = replyToId,
     replyJson = replyDetails?.let { AppJson.encodeToString(ReplyDetails.serializer(), it) },
+    previewsJson = linkPreviews.takeIf { !isDeleted && it.isNotEmpty() }
+        ?.let { AppJson.encodeToString(LinkPreviewsSerializer, it) },
     reactionsJson = reactions.takeIf { it.isNotEmpty() }
         ?.let { AppJson.encodeToString(reactionsSerializer, it) },
 )
@@ -59,6 +63,9 @@ fun MessageEntity.toDto() = MessageDto(
     replyDetails = replyJson?.let {
         runCatching { AppJson.decodeFromString(ReplyDetails.serializer(), it) }.getOrNull()
     },
+    linkPreviews = previewsJson?.takeUnless { isDeleted }?.let {
+        runCatching { AppJson.decodeFromString(LinkPreviewsSerializer, it) }.getOrNull()
+    }.orEmpty(),
     reactions = reactionsJson?.let {
         runCatching { AppJson.decodeFromString(reactionsSerializer, it) }.getOrNull()
     } ?: emptyList(),

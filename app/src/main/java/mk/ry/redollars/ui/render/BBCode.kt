@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import mk.ry.redollars.HiddenImage
+import mk.ry.redollars.net.LinkPreview
 import mk.ry.redollars.spoilerDisplay
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -228,6 +229,7 @@ internal fun buildInline(
     linkColor: Color,
     reveal: (Int) -> Unit,
     bubuScale: BubuScale,
+    targets: MutableSet<String>? = null,
 ): InlineResult {
     val inline = LinkedHashMap<String, InlineTextContent>()
     val counter = intArrayOf(0)
@@ -265,9 +267,11 @@ internal fun buildInline(
                 }
                 g[7] != null -> {
                     val href = g[6]!!.value.trim()
-                    if (isHttpUrl(href) && !g[7]!!.value.contains("[mask]")) {
+                    val label = g[7]!!.value
+                    if (St.LINK !in styles && isHttpUrl(href) && !label.contains("[mask]", true)) {
+                        targets?.add(href)
                         b.withLink(LinkAnnotation.Url(href)) {
-                            walk(this, g[7]!!.value, styles + St.LINK, depth + 1)
+                            walk(this, label.ifBlank { href }, styles + St.LINK, depth + 1)
                         }
                     } else {
                         walk(b, g[7]!!.value, styles, depth + 1)
@@ -301,8 +305,19 @@ internal fun buildInline(
                         else -> appendStyled(b, raw, styles)
                     }
                 }
-                g[11] != null -> b.withLink(LinkAnnotation.Url(g[11]!!.value)) {
-                    appendStyled(this, g[11]!!.value, styles + St.LINK)
+                g[11] != null -> {
+                    val raw = g[11]!!.value
+                    if (St.LINK in styles) {
+                        // A URL-shaped label must not override an enclosing [url=...] target.
+                        appendStyled(b, raw, styles)
+                    } else {
+                        val href = bareLink(raw)
+                        targets?.add(href)
+                        b.withLink(LinkAnnotation.Url(href)) {
+                            appendStyled(this, href, styles + St.LINK)
+                        }
+                        if (href.length < raw.length) appendStyled(b, raw.substring(href.length), styles)
+                    }
                 }
             }
             i = m.range.last + 1
@@ -318,33 +333,79 @@ internal fun buildInline(
 // Composables
 // ---------------------------------------------------------------------------
 
+/** Keep punctuation in the message and balanced parentheses in paths such as wiki titles. */
+private fun bareLink(raw: String): String {
+    var end = raw.trimEnd('。', '，', '！', '？', '、', '；', '：', '”', '」', '』', '》', '）', '.', ',').length
+    if (end > 0 && raw[end - 1] == ')') {
+        var excess = raw.count { it == ')' } - raw.count { it == '(' }
+        while (end > 0 && raw[end - 1] == ')' && excess-- > 0) end--
+    }
+    return raw.substring(0, end)
+}
+
+internal class LinkedContent(val text: Map<String, InlineResult>, val cards: List<PreviewCard>)
+
+/** Reuse the same inline parse for the body and its links. Exclude code, quotes,
+ * attachment URLs and hidden images by only considering top-level text blocks. */
+internal fun linkedContent(
+    blocks: List<Block>,
+    previews: Map<String, LinkPreview>,
+    linkColor: Color,
+    reveal: (Int) -> Unit,
+    bubuScale: BubuScale,
+): LinkedContent? {
+    if (previews.isEmpty()) return null
+    val targets = linkedSetOf<String>()
+    val text = mutableMapOf<String, InlineResult>()
+    for (block in blocks) {
+        if (block is TextBlock) text.getOrPut(block.text) {
+            buildInline(block.text, linkColor, reveal, bubuScale, targets)
+        }
+    }
+    return LinkedContent(text, previewCards(targets, previews))
+}
+
 internal val LocalSpoilerReset = compositionLocalOf { 0 }
 private val LocalReveal = compositionLocalOf<(Int) -> Unit> { {} }
 
 @Composable
-fun BBCodeMessage(message: String, modifier: Modifier = Modifier) {
+fun BBCodeMessage(
+    message: String,
+    modifier: Modifier = Modifier,
+    previews: Map<String, LinkPreview> = emptyMap(),
+) {
     val reset = LocalSpoilerReset.current
     var opened by remember(message, reset) { mutableStateOf(emptySet<Int>()) }
     val visible = remember(message, opened) { spoilerDisplay(message, opened) }
     val reveal = remember(message, reset) { { id: Int -> opened = opened + id } }
     CompositionLocalProvider(LocalReveal provides reveal) {
-        VisibleMessage(visible.text, visible.images, modifier)
+        VisibleMessage(visible.text, visible.images, modifier, previews)
     }
 }
 
 @Composable
-private fun VisibleMessage(message: String, images: List<HiddenImage>, modifier: Modifier) {
+private fun VisibleMessage(
+    message: String, images: List<HiddenImage>, modifier: Modifier, previews: Map<String, LinkPreview>,
+) {
     val blocks = remember(message, images) { parseBlocks(message, images) }
+    val links = if (previews.isEmpty()) null else {
+        val color = MaterialTheme.colorScheme.primary
+        val reveal = LocalReveal.current
+        val scale = LocalBubuScale.current
+        remember(blocks, previews, color, reveal, scale) {
+            linkedContent(blocks, previews, color, reveal, scale)
+        }
+    }
     // Only pure-text messages collapse (shouldCollapseMessage: no media/quote/code).
     val loneText = blocks.singleOrNull() as? TextBlock
     if (loneText != null) {
-        Column(modifier) { CollapsibleInlineText(loneText.text) }
+        Column(modifier) { CollapsibleInlineText(loneText.text, links) }
         return
     }
     Column(modifier) {
         blocks.forEach { block ->
             when (block) {
-                is TextBlock -> InlineText(block.text)
+                is TextBlock -> InlineText(block.text, prepared = links?.text?.get(block.text))
                 is BlurredBlock -> {
                     val reveal = LocalReveal.current
                     val show = { reveal(block.image.owner) }
@@ -359,19 +420,21 @@ private fun VisibleMessage(message: String, images: List<HiddenImage>, modifier:
                 is VideoBlock -> if (isHttpUrl(block.url)) VideoBlockView(block.url) else InlineText("[视频: 无效链接]")
             }
         }
+        links?.cards?.forEach { LinkCard(it) }
     }
 }
 
 @Composable
 private fun InlineText(
     text: String,
+    prepared: InlineResult? = null,
     maxLines: Int = Int.MAX_VALUE,
     onOverflow: (Boolean) -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val bubuScale = LocalBubuScale.current
     val reveal = LocalReveal.current
-    val result = remember(text, cs.primary, reveal, bubuScale) {
+    val result = prepared ?: remember(text, cs.primary, reveal, bubuScale) {
         buildInline(text, linkColor = cs.primary, reveal = reveal, bubuScale = bubuScale)
     }
     Text(
@@ -388,15 +451,17 @@ private fun InlineText(
 private const val COLLAPSE_LINES = 15
 
 @Composable
-private fun CollapsibleInlineText(text: String) {
+private fun CollapsibleInlineText(text: String, links: LinkedContent?) {
     var expanded by remember(text) { mutableStateOf(false) }
     var overflowed by remember(text) { mutableStateOf(false) }
     Column {
         InlineText(
             text = text,
+            prepared = links?.text?.get(text),
             maxLines = if (expanded) Int.MAX_VALUE else COLLAPSE_LINES,
             onOverflow = { if (!expanded) overflowed = it },
         )
+        if (!overflowed || expanded) links?.cards?.forEach { LinkCard(it) }
         if (overflowed || expanded) {
             Text(
                 text = if (expanded) "收起" else "展开",
